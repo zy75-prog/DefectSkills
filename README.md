@@ -41,6 +41,7 @@ The files in `optional_files/` are optional reference scripts.
 This optional companion guides the review of point-defect results after postprocessing and helps identify cases that warrant follow-up calculations.
 
 - [Read the protocol (PDF)](validation/defectskills_validation_section.pdf)
+- [Use the Markdown skill](skills/scientific-validation/SKILL.md)
 - [Download the LaTeX source](validation/defectskills_validation_section.tex)
 
 ## Supporting calculation data
