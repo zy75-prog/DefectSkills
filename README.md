@@ -19,12 +19,18 @@ Paper: https://arxiv.org/abs/2611.05654
 - `figures/`: Workflow and user-decision figures.
 - `optional_files/`: Optional reference scripts and input templates.
 - `validation/`: Optional scientific validation and follow-up guide (PDF and LaTeX source).
+- `skills/`: Markdown skills and the workflow graph.
 
 ## How to use
 
+Choose either format to guide the agent.
+
+- [**PDF**](DefectSkills.pdf) — The complete DefectSkills prompts in one document.
+- [**Markdown skills**](skills/README.md) — The workflow organized by stage, with a workflow graph and an optional scientific validation skill.
+
 1. Open a new Codex chat.
 2. Connect the agent to the authorized compute cluster.
-3. Attach `DefectSkills.pdf` and instruct the agent to follow the PDF.
+3. Attach `DefectSkills.pdf` or give the agent `skills/README.md` as its starting point. Instruct it to follow the selected prompts.
 4. Provide the target-material formula and absolute parent directory.
 5. Supply the requested scientific inputs and make decisions at the defined human-in-the-loop decision points.
 
