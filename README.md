@@ -16,10 +16,10 @@ Paper: https://arxiv.org/abs/2611.05654
 
 - `DefectSkills.tex`: LaTeX source containing an introductory summary and Sections II and III of the paper.
 - `DefectSkills.pdf`: Compiled version of `DefectSkills.tex`.
+- `skills/`: Markdown skills and the workflow graph.
 - `figures/`: Workflow and user-decision figures.
 - `optional_files/`: Optional reference scripts and input templates.
 - `validation/`: Optional scientific validation and follow-up guide (PDF and LaTeX source).
-- `skills/`: Markdown skills and the workflow graph.
 
 ## How to use
 
@@ -34,7 +34,7 @@ Choose either format to guide the agent.
 4. Provide the target-material formula and absolute parent directory.
 5. Supply the requested scientific inputs and make decisions at the defined human-in-the-loop decision points.
 
-The files in `optional_files/` are optional reference scripts.
+Optional reference scripts and input templates are available in `optional_files/`.
 
 ## Scientific validation and follow-up
 
