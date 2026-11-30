@@ -44,12 +44,6 @@ This optional companion guides the review of point-defect results after postproc
 - [Use the Markdown skill](skills/scientific-validation/SKILL.md)
 - [Download the LaTeX source](validation/defectskills_validation_section.tex)
 
-## Supporting calculation data
-
-The VASP calculation data used in the paper are available on Zenodo:
-
-https://doi.org/10.5281/zenodo.23930584
-
 ## License
 
 The natural-language prompts and original figures are licensed under CC BY 4.0, while the files in `optional_files/` are licensed under the MIT License. `DefectSkills.pdf` remains subject to the license stated on arXiv. See [LICENSE.md](LICENSE.md) for details and pydefect attribution.
