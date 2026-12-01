@@ -5,7 +5,7 @@ description: Assess the reliability of postprocessed DefectSkills results and id
 
 # Scientific validation and follow-up
 
-Apply this optional assessment after the planned point-defect calculations and [postprocessing](../postprocessing/SKILL.md) are complete and the researcher has agreed to use it. The checks address common reliability issues. Use scientific judgment in the material's physical context, consider other issues when warranted by the evidence, and explain the basis for each decision. Follow the standalone [Scientific validation and follow-up guide](../../validation/defectskills_validation_section.tex).
+Apply this optional assessment after the planned point-defect calculations and [postprocessing](../postprocessing/SKILL.md) are complete and the researcher has agreed to use it. The checks address common reliability issues. Use scientific judgment in the material's physical context, consider other issues when warranted by the evidence, and explain the basis for each decision. Follow the standalone [Scientific validation and follow-up guide (PDF)](../../scientific-validation/defectskills_validation_section.pdf).
 
 ## Electrostatic correction and potential alignment
 

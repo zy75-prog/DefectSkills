@@ -19,7 +19,7 @@ Paper: https://arxiv.org/abs/2611.05654
 - `skills/`: Markdown skills and the workflow graph.
 - `figures/`: Workflow and user-decision figures.
 - `optional_files/`: Optional reference scripts and input templates.
-- `validation/`: Optional scientific validation and follow-up guide (PDF and LaTeX source).
+- `scientific-validation/`: Optional scientific validation and follow-up guide (PDF and LaTeX source).
 
 ## How to use
 
@@ -40,9 +40,9 @@ Optional reference scripts and input templates are available in `optional_files/
 
 This optional companion guides the review of point-defect results after postprocessing and helps identify cases that warrant follow-up calculations.
 
-- [Read the protocol (PDF)](validation/defectskills_validation_section.pdf)
+- [Read the guide (PDF)](scientific-validation/defectskills_validation_section.pdf)
 - [Use the Markdown skill](skills/scientific-validation/SKILL.md)
-- [Download the LaTeX source](validation/defectskills_validation_section.tex)
+- [Download the LaTeX source](scientific-validation/defectskills_validation_section.tex)
 
 ## License
 
