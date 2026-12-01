@@ -156,6 +156,8 @@ def tensor_from_outcar(path, ionic=False):
             continue
         rows = []
         for line2 in lines[i+1:i+12]:
+            if key in line2:
+                break
             fields = line2.split()
             if len(fields) == 3:
                 try:
@@ -182,30 +184,118 @@ def optical_zero(path):
     return np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
 
 
-def read_dielectric(root, electronic=None, ionic=None, electronic_only=False):
+def same_cartesian_frame(primitive, supercell, tolerance):
+    """Check the unrotated lattice and sites, allowing an origin shift."""
+    prim_lattice = primitive.lattice.matrix
+    super_lattice = supercell.lattice.matrix
+    scale = np.rint(np.linalg.solve(prim_lattice.T, super_lattice.T).T).astype(int)
+    if abs(round(np.linalg.det(scale))) * len(primitive) != len(supercell):
+        return False
+    if not np.allclose(scale @ prim_lattice, super_lattice, atol=tolerance, rtol=0):
+        return False
+
+    expanded = primitive * scale
+    if expanded.composition != supercell.composition:
+        return False
+    source_species = np.array([site.species_string for site in expanded])
+    target_species = np.array([site.species_string for site in supercell])
+    anchor_species = min(set(source_species), key=lambda s: np.count_nonzero(source_species == s))
+    source_coords = expanded.frac_coords
+    target_coords = supercell.frac_coords
+    anchor = source_coords[source_species == anchor_species][0]
+    different_species = source_species[:, None] != target_species[None, :]
+    for target in target_coords[target_species == anchor_species]:
+        shifted = source_coords + (target - anchor)
+        distances = supercell.lattice.get_all_distances(shifted, target_coords)
+        distances[different_species] = np.inf
+        closest = distances.argmin(axis=1)
+        if len(np.unique(closest)) == len(expanded) and np.all(distances.min(axis=1) <= tolerance):
+            return True
+    return False
+
+
+def dielectric_rotation(root, primitive, bulk_structure, rotation_path, tolerance):
+    """Return the rotation from primitive-cell axes to defect-supercell axes."""
+    if rotation_path is not None:
+        path = Path(rotation_path).expanduser().resolve()
+        try:
+            rotation = np.asarray(json.loads(path.read_text()), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Expected a 3x3 Cartesian rotation array in {path}") from exc
+        if (rotation.shape != (3, 3) or not np.isfinite(rotation).all()
+                or not np.allclose(rotation @ rotation.T, np.eye(3), atol=1e-6, rtol=0)
+                or not np.isclose(np.linalg.det(rotation), 1.0, atol=1e-6, rtol=0)):
+            raise ValueError(f"Expected a proper Cartesian rotation in {path}")
+        return rotation, str(path)
+
+    # The unrelaxed bulk is the direct product of the cell mapping, if available.
+    reference = bulk_structure
+    source = "defect-free static structure"
+    ideal_path = root / "defect/relaxation/bulk/POSCAR"
+    if ideal_path.is_file():
+        ideal = Structure.from_file(ideal_path)
+        if (ideal.composition == bulk_structure.composition
+                and np.allclose(ideal.lattice.matrix, bulk_structure.lattice.matrix,
+                                atol=tolerance, rtol=0)):
+            reference = ideal
+            source = str(ideal_path)
+    if not same_cartesian_frame(primitive, reference, tolerance):
+        raise ValueError("Could not verify common Cartesian axes for the dielectric and defect-free "
+                         "supercell structures. Pass the recorded rotation as --dielectric-rotation.")
+    return np.eye(3), source
+
+
+def read_dielectric(root, electronic=None, ionic=None, electronic_only=False, *,
+                    bulk_structure=None, rotation_path=None, tolerance=0.01):
     if electronic_only and ionic:
         raise ValueError("Electronic-only screening cannot be combined with an ionic OUTCAR")
-    ep = resolve_one(root / "dielectric/electronic", "OUTCAR", electronic) / "OUTCAR"
+    base = root / "dielectric"
+    combined = (base / "OUTCAR").resolve()
+    ip = resolve_one(base / "ionic", "OUTCAR", ionic) / "OUTCAR" if ionic else None
+    if electronic is None and ionic is None and combined.is_file():
+        if any(next((base / branch).rglob("OUTCAR"), None) is not None
+               for branch in ("electronic", "ionic")):
+            raise ValueError("Found combined and separate dielectric outputs. Select the intended "
+                             "OUTCAR paths explicitly.")
+        electronic = combined
+    if electronic is None and ip == combined:
+        electronic = combined
+    ep = resolve_one(base / "electronic", "OUTCAR", electronic) / "OUTCAR"
     ev = Vasprun(ep.parent / "vasprun.xml", parse_potcar_file=False,
                  parse_eigen=False, parse_projected_eigen=False, parse_dos=False)
     if not ev.converged_electronic:
         raise ValueError("Dielectric calculation is not electronically converged")
     ele = optical_zero(ep) if ev.parameters.get("LOPTICS", False) else tensor_from_outcar(ep)
-    ip = None
     if electronic_only:
         ion = np.zeros((3, 3))
     else:
-        ip = resolve_one(root / "dielectric/ionic", "OUTCAR", ionic) / "OUTCAR"
-        iv = Vasprun(ip.parent / "vasprun.xml", parse_potcar_file=False,
-                     parse_eigen=False, parse_projected_eigen=False, parse_dos=False)
-        if not iv.converged_electronic:
-            raise ValueError("Ionic dielectric calculation is not electronically converged")
+        if ip is None:
+            ip = ep if ep == combined else resolve_one(base / "ionic", "OUTCAR") / "OUTCAR"
+        if ip != ep:
+            iv = Vasprun(ip.parent / "vasprun.xml", parse_potcar_file=False,
+                         parse_eigen=False, parse_projected_eigen=False, parse_dos=False)
+            if not iv.converged_electronic:
+                raise ValueError("Ionic dielectric calculation is not electronically converged")
+            if (bulk_structure is not None or rotation_path is not None) and not same_cartesian_frame(
+                    ev.initial_structure, iv.initial_structure, tolerance):
+                raise ValueError("Electronic and ionic dielectric inputs have inconsistent structures or Cartesian axes")
         ion = tensor_from_outcar(ip, ionic=True)
+
+    sources = {"electronic": str(ep), "ionic": str(ip) if ip else None,
+               "screening_convention": "electronic-only" if electronic_only else "electronic+ionic"}
+    if bulk_structure is not None or rotation_path is not None:
+        rotation, source = dielectric_rotation(root, ev.initial_structure, bulk_structure,
+                                                rotation_path, tolerance)
+        ele = rotation @ ele @ rotation.T
+        ion = rotation @ ion @ rotation.T
+        sources.update(cartesian_frame="defect-supercell", rotation_source=source,
+                       primitive_to_supercell_cartesian_rotation=rotation.tolist())
+    if not np.isfinite([ele, ion]).all():
+        raise ValueError("Dielectric tensor contains non-finite values")
     total = (ele + ion + (ele + ion).T) / 2
     if np.linalg.eigvalsh(total).min() <= 0:
         raise ValueError("Static dielectric tensor is not positive definite")
-    return ele, ion, {"electronic": str(ep), "ionic": str(ip) if ip else None,
-                      "screening_convention": "electronic-only" if electronic_only else "electronic+ionic"}
+    return ele, ion, sources
 
 
 def site_multiplicity(structure, frac_coords, symprec=0.01):
@@ -252,6 +342,9 @@ def main(argv=None):
     parser.add_argument("--dos", type=Path, help="Dense-grid unit-cell DOS calculation folder or vasprun.xml")
     parser.add_argument("--electronic-outcar", type=Path)
     parser.add_argument("--ionic-outcar", type=Path)
+    parser.add_argument("--dielectric-rotation", type=Path, metavar="ROTATION_JSON",
+                        help="Recorded 3x3 rotation array in JSON. It maps primitive-cell Cartesian "
+                             "column vectors into the defect-supercell frame.")
     parser.add_argument("--electronic-only", action="store_true",
                         help="Explicitly use electronic-only screening; do not infer a missing ionic response")
     parser.add_argument("--output", type=Path)
@@ -283,8 +376,11 @@ def main(argv=None):
                          "fundamental_gap": str(unitcell_dos["path"]),
                          "gap_method": "dense-grid eigenvalues and occupations",
                          "cbm_convention": "defect-free supercell VBM plus unit-cell fundamental gap"}
-    ele, ion, dielectric_sources = read_dielectric(root, args.electronic_outcar,
-                                                 args.ionic_outcar, args.electronic_only)
+    ele, ion, dielectric_sources = read_dielectric(
+        root, args.electronic_outcar, args.ionic_outcar, args.electronic_only,
+        bulk_structure=bulk["structure"], rotation_path=args.dielectric_rotation,
+        tolerance=args.symprec,
+    )
     paths = sorted(p.parent for p in static.rglob("vasprun.xml")
                    if bulk["path"] not in p.parents and "bulk" not in p.relative_to(static).parts)
     if not paths:
@@ -308,6 +404,7 @@ def main(argv=None):
         print(json.dumps({"status": "validated", "defect_runs": len(checked),
                           "bulk": str(bulk["path"]), "gap_eV": gap,
                           "band_edge_sources": band_edge_sources,
+                          "dielectric_sources": dielectric_sources,
                           "writes": 0, "versions": versions()}, indent=2))
         return 0
     from pydefect.cli.vasp.make_calc_results import make_calc_results_from_vasp
