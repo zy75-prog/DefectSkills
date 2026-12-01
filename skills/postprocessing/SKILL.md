@@ -9,7 +9,7 @@ Use the completed static hierarchy from [Defect calculations](../defect-calculat
 
 ## Validation before postprocessing
 
-Audit the completed calculations against the prompts and confirmed user choices before extracting formation energies:
+Before extracting formation energies, audit the completed calculations against the prompts and confirmed user choices:
 
 - **Inputs and consistency:** Read back the inputs and effective settings recorded in the outputs. Verify composition, species ordering, pseudopotential datasets, charge states and `NELECT`, functional and mixing parameter, cutoff energy, *k*-point mesh, spin polarization treatment, and stage-specific numerical settings. Check that defect and defect-free supercell static calculations use matching settings, apart from differences required by composition and charge.
 - **Structures and convergence:** Trace each static POSCAR to the final converged relaxation CONTCAR, including any continuation directories. Verify atom counts, lattice vectors, and geometry. Check electronic convergence and normal termination of each static calculation, and electronic and ionic convergence, the prescribed force convergence criterion, and normal termination of its source relaxation. Confirm that static calculations keep the intended relaxed structure fixed.
@@ -20,13 +20,11 @@ Report discrepancies and validation outcomes. Resolve failures before postproces
 
 ## Extract energies and apply corrections
 
-If provided, use `defect_postprocessing.py` as a reference for postprocessing with `pydefect`, following the shared reference-script guidance. Read the outputs of converged defect and defect-free supercell static calculations with matching hybrid-DFT settings for every configuration and charge state. For each converged static calculation, use `pymatgen` to extract the final energy from vasprun.xml; verify that it agrees with the final `energy(sigma->0)` value in OUTCAR.
+If provided, use `defect_postprocessing.py` as a reference for postprocessing with `pydefect`, following [Optional supporting files](../workflow-setup/SKILL.md#optional-supporting-files). For each validated static calculation, use `pymatgen` to extract the final energy from vasprun.xml and verify that it agrees with the final `energy(sigma->0)` value in OUTCAR.
 
 Use the electronic and ionic dielectric tensors from [Dielectric constant](../unitcell-dielectric/SKILL.md) directly when the primitive and conventional cells share the same Cartesian orientation; otherwise, apply the Cartesian rotation recorded for the primitive-to-conventional mapping. Apply the prescribed Kumagai–Oba charged-defect finite-size corrections in `pydefect` using the electronic and ionic dielectric tensors, each expressed in the defect-supercell Cartesian frame, together with atomic-site potentials from the defect and defect-free supercells. When the Kumagai–Oba correction is used, verify that the reported total correction equals the sum of the point-charge and potential-alignment-like terms from `pydefect`. Do not apply FNV unless requested by the user, and never combine the FNV and Kumagai–Oba corrections for the same formation energy. Inspect the potential alignment and flag unreliable corrections, missing data, and unconverged calculations.
 
-If the unit-cell electronic-structure calculations locate the VBM away from Γ, verify that it folds onto supercell Γ; otherwise, report the mismatch and seek user guidance before proceeding. Use the defect-free supercell VBM, extracted from its eigenvalues and occupations, in the formation-energy equation below. Generate `unitcell.yaml` containing the system name, `vbm`, `cbm`, `ele_dielectric_const`, and `ion_dielectric_const`, setting `vbm` to the defect-free supercell VBM and `cbm` to this VBM plus the unit-cell fundamental band gap. Preserve the full dielectric tensors, including off-diagonal components. Generate `standard_energies.yaml` with zero reference energies for every relevant element, including dopants, so that postprocessing yields formation energies at zero chemical potentials. These `pydefect` input files must be generated for the current study even when the optional reference scripts are not used; do not reuse material-specific values from supplied examples. Apply the absolute chemical potentials only afterward, as described below.
-
-See [Optional supporting files](../workflow-setup/SKILL.md#optional-supporting-files) for the reference script and input templates.
+If the unit-cell electronic-structure calculations locate the VBM away from Γ, verify that it folds onto supercell Γ. If it does not, report the mismatch and seek user guidance before proceeding. Extract the defect-free supercell VBM from its eigenvalues and occupations. Generate the two required `pydefect` inputs for the current study, using any supplied YAML files only as templates. In `unitcell.yaml`, record the system name, set `vbm` to the defect-free supercell VBM, and set `cbm` to that VBM plus the unit-cell fundamental band gap. Store the full electronic and ionic dielectric tensors, including off-diagonal components, in `ele_dielectric_const` and `ion_dielectric_const`, respectively. In `standard_energies.yaml`, set the reference energies to zero for every relevant element, including dopants.
 
 ## Formation energies
 
@@ -52,15 +50,15 @@ $$
 \end{aligned}
 $$
 
-Export a JSON file containing the defect-free supercell VBM position and unit-cell fundamental band gap, and each defect's name, charge-state list, and corresponding list of formation energies at the VBM with all chemical potentials set to zero. Keep charge-state and formation-energy lists aligned, with formation energies in eV. Include composition changes, source paths, and correction terms for subsequent chemical-potential evaluation. Retain the lowest formation energy per defect and charge state across configurations.
+Export a JSON file with the defect-free supercell VBM, the unit-cell fundamental gap, and each defect's name and charge-state list. For each defect and charge state, report the lowest formation energy across configurations at the VBM with all chemical potentials set to zero. List these energies in eV in the same order as the charge states. Include the corresponding composition changes, source paths, and correction terms for subsequent evaluation at each chemical-potential vertex. Preserve all configurations in the calculation record.
 
-At each stability-region vertex from [Phase diagram and chemical potentials](../phase-diagram/SKILL.md), apply its absolute chemical potentials to the baseline formation energies. Plot the postprocessed formation energies for each vertex over $0\leq E_F\leq E_g$, with the VBM at zero and $E_g$ the unit-cell fundamental gap. Show only each defect's lowest-energy charge-state envelope.
+At each vertex from [Phase diagram and chemical potentials](../phase-diagram/SKILL.md), plot the formation energies after applying that vertex's absolute chemical potentials. Plot over $0\leq E_F\leq E_g$, with the VBM at zero and $E_g$ the unit-cell fundamental gap. Show only each defect's lowest-energy charge-state envelope.
 
 ## Handoff
 
-Provide the formation-energy JSON and the vertex-specific energies at the VBM to [Defect thermodynamics](../defect-thermodynamics/SKILL.md).
+After postprocessing, ask the user whether to apply the companion guide [Scientific validation and follow-up](../scientific-validation/SKILL.md) to assess whether the results of the defect calculations are reliable. It covers electrostatic corrections, charge-state completeness, charge-transition levels, and metastable configurations, and identifies cases that warrant follow-up calculations. The guide is available in the [DefectSkills GitHub repository](../../README.md#scientific-validation-and-follow-up).
 
-After postprocessing, ask the user whether to apply the optional [Scientific validation and follow-up](../scientific-validation/SKILL.md) skill to assess result reliability. The companion guide is available in the [DefectSkills GitHub repository](https://github.com/zy75-prog/DefectSkills#scientific-validation-and-follow-up).
+Provide the formation-energy JSON and the vertex-specific energies at the VBM to [Defect thermodynamics](../defect-thermodynamics/SKILL.md).
 
 ## References
 

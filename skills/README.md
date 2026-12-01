@@ -20,6 +20,8 @@ flowchart TD
     formation["Pre-postprocessing audit and baseline formation energies"]
     potentials["Stability analysis, vertices, and absolute chemical potentials"]
     vertices["Vertex-specific formation energies"]
+    decision{"Apply the scientific validation guide?"}
+    validation["Scientific validation and follow-up"]
     thermo["Defect thermodynamics"]
     backup["Data backup"]
 
@@ -39,7 +41,10 @@ flowchart TD
     phase --> potentials
     formation --> vertices
     potentials --> vertices
-    vertices --> thermo
+    vertices --> decision
+    decision -->|Yes| validation
+    decision -->|No| thermo
+    validation --> thermo
     thermo --> backup
 ```
 
@@ -55,9 +60,9 @@ flowchart TD
 | [Dielectric constant](unitcell-dielectric/SKILL.md) | Supply the full electronic and ionic dielectric tensors and their coordinate frame. |
 | [Phase diagram and chemical potentials](phase-diagram/SKILL.md) | Relax competing phases and supply the chemical-potential stability region and its vertices. |
 | [Defect calculations](defect-calculations/SKILL.md) | Generate supercells and charge states, screen interstitials, and run defect and bulk relaxations and statics. |
-| [Postprocessing](postprocessing/SKILL.md) | Validate the completed calculations, apply corrections, and compute formation energies. |
+| [Postprocessing](postprocessing/SKILL.md) | Validate the completed calculations, apply corrections, compute formation energies, and ask whether to apply the companion guide. |
+| [Scientific validation and follow-up](scientific-validation/SKILL.md) | If selected, assess the reliability of the defect results and propose follow-up calculations for researcher authorization. |
 | [Defect thermodynamics](defect-thermodynamics/SKILL.md) | Compute equilibrium and quenched concentrations and Fermi levels at each vertex. |
-| [Scientific validation and follow-up](scientific-validation/SKILL.md) | Optionally assess result reliability after postprocessing and propose follow-up for researcher authorization. |
 | [Data backup](data-backup/SKILL.md) | Preserve the required files, metadata, and pseudopotential specifications. |
 
 The scientific validation skill follows the standalone [Scientific validation and follow-up guide (PDF)](../scientific-validation/scientific-validation.pdf).
