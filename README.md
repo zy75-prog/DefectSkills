@@ -40,9 +40,9 @@ Optional reference scripts and input templates are available in `optional_files/
 
 This optional companion guides the review of point-defect results after postprocessing and helps identify cases that warrant follow-up calculations.
 
-- [Read the guide (PDF)](scientific-validation/defectskills_validation_section.pdf)
+- [Read the guide (PDF)](scientific-validation/scientific-validation.pdf)
 - [Use the Markdown skill](skills/scientific-validation/SKILL.md)
-- [Download the LaTeX source](scientific-validation/defectskills_validation_section.tex)
+- [Download the LaTeX source](scientific-validation/scientific-validation.tex)
 
 ## License
 

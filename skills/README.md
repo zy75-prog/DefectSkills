@@ -60,4 +60,4 @@ flowchart TD
 | [Scientific validation and follow-up](scientific-validation/SKILL.md) | Optionally assess result reliability after postprocessing and propose follow-up for researcher authorization. |
 | [Data backup](data-backup/SKILL.md) | Preserve the required files, metadata, and pseudopotential specifications. |
 
-The scientific validation skill follows the standalone [Scientific validation and follow-up guide (PDF)](../scientific-validation/defectskills_validation_section.pdf).
+The scientific validation skill follows the standalone [Scientific validation and follow-up guide (PDF)](../scientific-validation/scientific-validation.pdf).
