@@ -1,27 +1,32 @@
 # INCAR reference settings accompanying DefectSkills.tex.
 # This file requires interpretation; do not pass the entire YAML to an INCAR writer.
-# The paper supplies workflow rules, validation, and stages not listed here.
+# The DefectSkills prompts and Markdown skills define the workflow and settings.
+# This optional reference follows them. Resolve any discrepancy using the prompts
+# and the researcher's confirmed choices.
 # Confirmed user choices override the corresponding suggested settings.
 #
 # To prepare one calculation:
 # 1. Select unit_cell or defect. Take ONLY its direct scalar INCAR entries.
-# 2. Overlay ONE stage's entries; stage values override shared values.
-#    For dielectric, overlay unit_cell.dielectric scalar entries, then ONE response branch.
-#    Never merge sibling stages (e.g., relax and static) or both calculation families.
+# 2. Overlay the selected stage's entries. Stage values override shared values.
+#    For band and dielectric, first overlay the unit_cell.dos entries.
+#    For dielectric, then overlay unit_cell.dielectric scalar entries and ONE response branch.
+#    Keep unit-cell and defect calculation families separate.
 # 3. Remove the tags listed for that stage in stage_remove_tags below.
 # 4. Resolve every remaining null using resolve_before_generation; never write null to INCAR.
 # 5. Write only the resulting INCAR tags, converting YAML booleans to VASP logical values.
 #    Prepare KPOINTS separately using the guidance at the end of this file.
 #
 # Examples: defect.static = defect shared tags + defect.static overrides - static removal list.
-# unit_cell.dielectric.ionic_gga = unit_cell shared tags + dielectric shared tags
+# unit_cell.dielectric.ionic_gga = unit_cell shared tags + dos tags + dielectric shared tags
 #                               + ionic_gga overrides - dielectric_ionic_gga removal list.
 # Apply the same defect settings to the defect-free supercell reference, with q=0.
 unit_cell:
-  # Merge shared scalar tags with ONE stage below; do not write nested keys to INCAR.
+  # Merge scalar tags according to the stage instructions above.
   ENCUT: null
   ALGO: Normal
   PREC: Accurate
+  ISTART: 0
+  ICHARG: 2
   EDIFF: 1.0E-6
   ISMEAR: 0
   SIGMA: 0.01
@@ -45,29 +50,30 @@ unit_cell:
     # Fixed relaxed unit cell; SIGMA may be overridden by the user.
     SIGMA: 0.1
     NEDOS: 10001
+    LORBIT: 11
 
   band:
-    # Use the DOS INCAR, retaining confirmed user settings except SIGMA=0.01 eV.
+    # Use the DOS INCAR with SIGMA=0.01 eV and remove NEDOS.
     # KPOINTS combines the DOS mesh with zero-weight band-path points.
     SIGMA: 0.01
-    NEDOS: 10001
     # Retain nonzero-weight DOS mesh points and append zero-weight high-symmetry
     # path points. Retain self-consistency; do not use ICHARG=11.
     # Obtain the fundamental gap from the DOS calculation's eigenvalues.
 
   dielectric:
-    # Merge shared unit-cell tags, these scalar tags, and ONE response branch.
+    # Start from DOS settings, then merge these scalar tags and ONE response branch.
     EDIFF: 1.0E-8
-
-    electronic_gga:
-      LEPSILON: True
+    SIGMA: 0.01
 
     electronic_hybrid:
+      # Run this branch in dielectric/electronic/.
       LOPTICS: True
       NBANDS: null
-      NEDOS: null
+      NEDOS: 4000  # Starting value for the optical frequency grid.
 
     ionic_gga:
+      # With PBE electronic screening, extract both tensors from this run in dielectric/.
+      # With hybrid electronic screening, run this branch in dielectric/ionic/.
       LEPSILON: True
       IBRION: 8
       NSW: 1
@@ -112,15 +118,14 @@ defect:
     LCHARG: True
     LORBIT: 11
     LVHAR: True
-    LWAVE: False
+    LWAVE: True
 
 # Metadata below must not be written as INCAR tags.
 resolve_before_generation:
   ENCUT: "Use the user-specified cutoff. If unspecified, ask whether to use 400 eV and wait for confirmation. Use the confirmed cutoff consistently across all calculation stages, including dopants and competing phases."
-  AEXX: "Use the mixing parameter selected for the target material; use 0.25 if no calibration is performed."
-  LMAXMIX: "Select for the XC functional and chemical system, including d or f electrons; retain the unit-cell choice."
-  NBANDS: "For hybrid electronic dielectric calculations, choose sufficient unoccupied bands and verify the response is adequately represented."
-  NEDOS: "For DOS, use 10001 grid points. For hybrid electronic dielectric calculations, select an adequately resolved frequency grid; do not use a tiny grid as a speed shortcut."
+  AEXX: "Use the mixing parameter selected for the target material. If none is specified, use 0.25 as prescribed by the unit-cell relaxation skill."
+  LMAXMIX: "Use 4 when d electrons are present and 6 when f electrons are present. Otherwise retain the default of 2. Carry this setting forward."
+  NBANDS: "For hybrid electronic dielectric calculations, set twice the effective NBANDS used in the DOS calculation."
   MAGMOM: "Use N_at*0.6, with N_at equal to the actual atom count of each calculation, including the defect-free reference."
   NELECT: "Sum the selected POTCAR valence counts for the actual atomic composition, then subtract q. Use q=0 for the defect-free reference."
 
@@ -130,12 +135,11 @@ stage_remove_tags:
   # Stage paths corresponding to the keys below:
   # static -> defect.static; dos -> unit_cell.dos; band -> unit_cell.band.
   # dielectric_<branch> -> unit_cell.dielectric.<branch>.
-  static: [NSW, IBRION, EDIFFG]
+  static: [NSW, IBRION, EDIFFG, ISIF]
   dos: [NSW, IBRION, EDIFFG, ISIF]
-  band: [NSW, IBRION, EDIFFG, ISIF]
-  dielectric_electronic_gga: [LHFCALC, LOPTICS, NSW, IBRION, EDIFFG, ISIF]
-  dielectric_electronic_hybrid: [LEPSILON, NSW, IBRION, EDIFFG, ISIF]
-  dielectric_ionic_gga: [LHFCALC, LOPTICS, EDIFFG, ISIF]
+  band: [NSW, IBRION, EDIFFG, ISIF, NEDOS]
+  dielectric_electronic_hybrid: [LEPSILON, NSW, IBRION, EDIFFG, ISIF, LREAL]
+  dielectric_ionic_gga: [LHFCALC, HFSCREEN, AEXX, PRECFOCK, LOPTICS, EDIFFG, ISIF, LREAL, NEDOS]
 
 KPOINTS:
   # Guidance for constructing KPOINTS, not a ready-to-write KPOINTS file or INCAR tags.
@@ -144,8 +148,8 @@ KPOINTS:
     relax: "Choose (N1,N2,N3) so N_i * a_i > 30 Angstrom in each direction."
     dos: "Double each relaxation mesh dimension: (2*N1,2*N2,2*N3)."
     band: "Use the converged DOS IBZKPT mesh with its nonzero weights, plus zero-weight SeeK-path points in the same reciprocal basis as POSCAR."
-    dielectric_gga: "Double each relaxation mesh dimension for both electronic and ionic contributions."
-    dielectric_hybrid: "Retain the unit-cell relaxation mesh unless the user specifies otherwise."
+    dielectric_gga: "Retain the DOS mesh."
+    dielectric_hybrid: "Retain the DOS mesh."
   defect:
     # Applies to defects and the defect-free supercell reference.
     centering: Gamma
