@@ -49,12 +49,12 @@ flowchart TD
 | --- | --- |
 | [DefectSkills workflow graph](workflow-graph/SKILL.md) | Plan or resume a study and identify which stages are ready, can run concurrently, or need a decision. |
 | [Workflow setup](workflow-setup/SKILL.md) | Confirm the scope and environment. Use the shared folder, submission, convergence, and recovery rules throughout the workflow. |
-| [Double relaxation](double-relaxation/SKILL.md) | Relax the host primitive cell twice. Pass the final converged cell, settings, and mesh to downstream calculations. |
-| [Unit-cell DOS](dos/SKILL.md) | Calculate the hybrid dense-mesh DOS and preserve the eigenvalue-derived band edges, gap, electron count, and cell volume. |
-| [Hybrid band structure](band-structure/SKILL.md) | Compare the band edges and gap with the dense-mesh DOS calculation and obtain the user's decision before postprocessing. |
-| [Dielectric constant](dielectric/SKILL.md) | Supply the full electronic and ionic dielectric tensors and their coordinate frame. |
+| [Double relaxation](unitcell-relaxation/SKILL.md) | Relax the host primitive cell twice. Pass the final converged cell, settings, and mesh to downstream calculations. |
+| [Unit-cell DOS](unitcell-dos/SKILL.md) | Calculate the hybrid dense-mesh DOS and preserve the eigenvalue-derived band edges, gap, electron count, and cell volume. |
+| [Hybrid band structure](unitcell-band-structure/SKILL.md) | Compare the band edges and gap with the dense-mesh DOS calculation and obtain the user's decision before postprocessing. |
+| [Dielectric constant](unitcell-dielectric/SKILL.md) | Supply the full electronic and ionic dielectric tensors and their coordinate frame. |
 | [Phase diagram and chemical potentials](phase-diagram/SKILL.md) | Relax competing phases and supply the chemical-potential stability region and its vertices. |
-| [Defect calculations](defect/SKILL.md) | Generate supercells and charge states, screen interstitials, and run defect and bulk relaxations and statics. |
+| [Defect calculations](defect-calculations/SKILL.md) | Generate supercells and charge states, screen interstitials, and run defect and bulk relaxations and statics. |
 | [Postprocessing](postprocessing/SKILL.md) | Validate the completed calculations, apply corrections, and compute formation energies. |
 | [Defect thermodynamics](defect-thermodynamics/SKILL.md) | Compute equilibrium and quenched concentrations and Fermi levels at each vertex. |
 | [Scientific validation and follow-up](scientific-validation/SKILL.md) | Optionally assess result reliability after postprocessing and propose follow-up for researcher authorization. |

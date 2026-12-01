@@ -1,5 +1,5 @@
 ---
-name: double-relaxation
+name: unitcell-relaxation
 description: "Prepare a standardized primitive cell and run the two successive HSE06 unit-cell relaxations used by DefectSkills."
 ---
 
@@ -19,7 +19,7 @@ Run the first relaxation in `unitcell/relax_1` and the second in `unitcell/relax
 
 After `relax_2` converges, compare the relaxed structure with the starting primitive-cell structure. Inspect the lattice parameters, cell volume, and local coordination. If the inspection reveals unexpected structural changes or implausible bond lengths, report the findings and consult the researcher before using the relaxed structure in subsequent calculations.
 
-Pass the final converged CONTCAR and its source path, relaxation inputs, and mesh dimensions to [Unit-cell DOS](../dos/SKILL.md). The final relaxed cell is also the structural reference for [Hybrid band structure](../band-structure/SKILL.md), [Dielectric constant](../dielectric/SKILL.md), and [Defect calculations](../defect/SKILL.md).
+Pass the final converged CONTCAR and its source path, relaxation inputs, and mesh dimensions to [Unit-cell DOS](../unitcell-dos/SKILL.md). The final relaxed cell is also the structural reference for [Hybrid band structure](../unitcell-band-structure/SKILL.md), [Dielectric constant](../unitcell-dielectric/SKILL.md), and [Defect calculations](../defect-calculations/SKILL.md).
 
 ## References
 

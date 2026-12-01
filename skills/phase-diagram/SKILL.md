@@ -5,7 +5,7 @@ description: "Select competing Materials Project phases, relax them, and determi
 
 # Phase diagram and chemical potentials
 
-Use the agreed target-phase, hybrid-functional, cutoff, and PAW settings established by [Workflow setup](../workflow-setup/SKILL.md) and [Double relaxation](../double-relaxation/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
+Use the agreed target-phase, hybrid-functional, cutoff, and PAW settings established by [Workflow setup](../workflow-setup/SKILL.md) and [Double relaxation](../unitcell-relaxation/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
 
 ## Candidate phases
 
@@ -13,7 +13,7 @@ Ask the user to confirm the suggested Materials Project $E_{\mathrm{hull}}$ cuto
 
 ## Phase calculations
 
-Generate the *k*-point sampling using `pymatgen` with `reciprocal_density = 64`, following the Materials Project prescription. Retain the unit-cell structural-relaxation INCAR settings prescribed in [Double relaxation](../double-relaxation/SKILL.md). Perform non-spin-polarized calculations for nonmagnetic elemental and competing-phase references. For molecular elemental references, use the ground-state spin multiplicity of the molecule. For example, the O₂ molecule requires a spin-polarized triplet calculation. Place each molecule at the center of a fixed $20\times20\times20$ Å cubic cell and use Γ-only *k*-point sampling. Relax only atomic positions, keeping the cell fixed (`ISIF = 2`). Use the same hybrid-functional and numerical settings across all phases, except for the molecular sampling, spin, and fixed-cell settings specified above.
+Generate the *k*-point sampling using `pymatgen` with `reciprocal_density = 64`, following the Materials Project prescription. Retain the unit-cell structural-relaxation INCAR settings prescribed in [Double relaxation](../unitcell-relaxation/SKILL.md). Perform non-spin-polarized calculations for nonmagnetic elemental and competing-phase references. For molecular elemental references, use the ground-state spin multiplicity of the molecule. For example, the O₂ molecule requires a spin-polarized triplet calculation. Place each molecule at the center of a fixed $20\times20\times20$ Å cubic cell and use Γ-only *k*-point sampling. Relax only atomic positions, keeping the cell fixed (`ISIF = 2`). Use the same hybrid-functional and numerical settings across all phases, except for the molecular sampling, spin, and fixed-cell settings specified above.
 
 Run `relax_1` and `relax_2` as sibling directories within each phase's `phase_diagram/mp-<ID>_<formula>` directory. Start `relax_2` from the final converged structure of `relax_1`, using the converged continuation if there is one. Apply the same directory structure to the target material. For phase-stability and chemical-potential analysis, use only the target material's separately calculated `phase_diagram` results.
 

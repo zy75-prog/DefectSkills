@@ -1,11 +1,11 @@
 ---
-name: dos
+name: unitcell-dos
 description: "Calculate the dense-grid hybrid density of states and extract unit-cell band edges and the fundamental gap for DefectSkills."
 ---
 
 # Unit-cell density of states
 
-Use the final relaxed primitive cell, relaxation INCAR, and mesh dimensions from [Double relaxation](../double-relaxation/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
+Use the final relaxed primitive cell, relaxation INCAR, and mesh dimensions from [Double relaxation](../unitcell-relaxation/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
 
 Run the DOS calculation in `dos` directly under the calculation root.
 
@@ -13,4 +13,4 @@ Calculate the DOS using the final relaxed unit cell and target hybrid functional
 
 Set `LORBIT = 11` to retain orbital projections.
 
-Pass the DOS inputs and weighted mesh to [Hybrid band structure](../band-structure/SKILL.md) and [Dielectric constant](../dielectric/SKILL.md). Supply the DOS, electron count, primitive-cell volume, and confirmed band-edge results to [Postprocessing and defect formation energies](../postprocessing/SKILL.md) and [Defect thermodynamics](../defect-thermodynamics/SKILL.md) as required.
+Pass the DOS inputs and weighted mesh to [Hybrid band structure](../unitcell-band-structure/SKILL.md) and [Dielectric constant](../unitcell-dielectric/SKILL.md). Supply the DOS, electron count, primitive-cell volume, and confirmed band-edge results to [Postprocessing and defect formation energies](../postprocessing/SKILL.md) and [Defect thermodynamics](../defect-thermodynamics/SKILL.md) as required.

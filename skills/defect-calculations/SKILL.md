@@ -1,11 +1,11 @@
 ---
-name: defect
+name: defect-calculations
 description: "Generate defect and bulk supercells, select charge states, screen interstitials, and run DefectSkills relaxations and statics."
 ---
 
 # Defect supercells, screening, and calculations
 
-Use the final relaxed primitive cell and confirmed calculation settings from [Double relaxation](../double-relaxation/SKILL.md), with the research scope from [Workflow setup](../workflow-setup/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
+Use the final relaxed primitive cell and confirmed calculation settings from [Double relaxation](../unitcell-relaxation/SKILL.md), with the research scope from [Workflow setup](../workflow-setup/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
 
 ## Defect supercell creation
 

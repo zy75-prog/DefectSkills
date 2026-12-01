@@ -5,7 +5,7 @@ description: "Compute equilibrium and quenched defect and carrier concentrations
 
 # Defect thermodynamics
 
-Use the matched charge and formation-energy lists from [Postprocessing and defect formation energies](../postprocessing/SKILL.md), the unit-cell electronic data from [Unit-cell DOS](../dos/SKILL.md), and the site multiplicities from [Defect calculations](../defect/SKILL.md).
+Use the matched charge and formation-energy lists from [Postprocessing and defect formation energies](../postprocessing/SKILL.md), the unit-cell electronic data from [Unit-cell DOS](../unitcell-dos/SKILL.md), and the site multiplicities from [Defect calculations](../defect-calculations/SKILL.md).
 
 Ask the user to confirm the suggested synthesis temperature of 1000 K and quench target temperature of 300 K, or specify alternatives.
 

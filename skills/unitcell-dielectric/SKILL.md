@@ -1,11 +1,11 @@
 ---
-name: dielectric
+name: unitcell-dielectric
 description: "Calculate the primitive-cell electronic and ionic dielectric tensors for DefectSkills charged-defect corrections."
 ---
 
 # Dielectric constant
 
-Use the final relaxed cell from [Double relaxation](../double-relaxation/SKILL.md) and the inputs and mesh from [Unit-cell DOS](../dos/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
+Use the final relaxed cell from [Double relaxation](../unitcell-relaxation/SKILL.md) and the inputs and mesh from [Unit-cell DOS](../unitcell-dos/SKILL.md). Apply the [shared execution and recovery rules](../workflow-setup/SKILL.md#execution-and-completion).
 
 Use the final relaxed primitive-cell structure and the DOS inputs, with the changes specified below. Remove the inherited `NEDOS` setting, set `SIGMA = 0.01` eV, and retain the DOS *k*-point mesh for both electronic and ionic contributions. For GGA-PBE calculations, remove `LHFCALC`, `HFSCREEN`, `AEXX`, `PRECFOCK`, and any other hybrid-DFT settings. Leave `LREAL` unset, remove the force convergence criterion, and tighten the total-energy convergence criterion to $10^{-8}$ eV.
 
