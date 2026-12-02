@@ -69,7 +69,7 @@ def check_value_match(actual_raw: str, expected: Any) -> bool:
         return parse_vasp_bool(actual_raw) is expected
     if isinstance(expected, int):
         try:
-            return int(float(actual_raw)) == expected and float(actual_raw) == float(expected)
+            return float(actual_raw) == expected
         except ValueError:
             return False
     if isinstance(expected, float):
@@ -80,43 +80,89 @@ def check_value_match(actual_raw: str, expected: Any) -> bool:
     return actual_raw.strip().lower() == str(expected).strip().lower()
 
 
+# Match paths relative to the confirmed material root. Indices start at one;
+# the charge is a signed integer written without padding or a leading plus.
+_ELEMENT = r"[A-Z][a-z]?"
+_INDEX = r"[1-9][0-9]*"
+_CHARGE = rf"charge_(?:0|-?{_INDEX})"
+_TRIAL = rf"(?:site|random)_{_INDEX}"
+_POINT_DEFECT = rf"(?:vac_{_INDEX}_{_ELEMENT}|as_{_INDEX}_{_ELEMENT}_on_{_ELEMENT}|{_ELEMENT}_{_INDEX}_{_ELEMENT})"
+_INTERSTITIAL = rf"inter_{_ELEMENT}"
+_HYBRID_DEFECT = rf"(?:bulk|{_POINT_DEFECT}/{_CHARGE}|{_INTERSTITIAL}/hybrid_relaxation/{_TRIAL}/{_CHARGE})"
+_CONTINUATION = rf"(?:/continue_{_INDEX})?"
+# Only Materials Project entries have a prescribed identifier/formula format.
+_PHASE_ENTRY = r"(?:mp-[0-9]+_[^/_\s]+|(?!mp-)[^/]+)"
+_STAGE_PATHS = {
+    "unitcell_relax": rf"unitcell/relax_[12]{_CONTINUATION}",
+    "dos": "dos",
+    "band": "band",
+    "dielectric_pbe": "dielectric",
+    "dielectric_ionic": "dielectric/ionic",
+    "dielectric_electronic": "dielectric/electronic",
+    "phase_diagram_relax": rf"phase_diagram/{_PHASE_ENTRY}/relax_[12]{_CONTINUATION}",
+    "defect_pbe_screen": rf"defect/relaxation/{_INTERSTITIAL}/PBE_screening/{_TRIAL}/{_CHARGE}{_CONTINUATION}",
+    "defect_relax": rf"defect/relaxation/{_HYBRID_DEFECT}{_CONTINUATION}",
+    "defect_static": rf"defect/static/{_HYBRID_DEFECT}",
+}
+
+
 def check_path_hierarchy(calc_dir: Path, calc_root: Path | None, stage: str) -> list[str]:
-    errors: list[str] = []
+    calc_dir = calc_dir.resolve()
     if calc_root is None:
-        return errors
+        # Infer only a formula-named root with a recognized direct child. A
+        # matching suffix alone could be a copy under scripts/ or backup/.
+        top_dirs = {
+            "unitcell", "dos", "band", "dielectric", "phase_diagram", "defect",
+            "analysis", "scripts", "backup",
+        }
+        roots = [
+            path.parent for path in (calc_dir, *calc_dir.parents)
+            if path.name in top_dirs and re.fullmatch(r"(?:[A-Z][a-z]?[0-9.]*)+", path.parent.name)
+        ]
+        if len(roots) != 1:
+            return [f"Cannot determine the material root for {calc_dir}; provide --calc-root"]
+        calc_root = roots[0]
+
     try:
-        rel = calc_dir.resolve().relative_to(calc_root.resolve())
+        rel = calc_dir.relative_to(calc_root.resolve())
     except ValueError:
         return [f"Working directory {calc_dir} is not inside calc_root {calc_root}"]
-
-    parts = rel.parts
-    if not parts:
-        return [f"Calculation directory cannot be the calc_root itself: {calc_dir}"]
-    # Strip trailing continue_n for relaxation stages
-    base_parts = parts[:-1] if re.fullmatch(r"continue_[1-9]\d*", parts[-1]) else parts
-    if stage in {"defect_pbe_screen", "defect_relax", "defect_static"} and not base_parts[0] == "defect":
-        errors.append(f"Expected defect/... path for {stage}, got {rel}")
-    elif stage == "unitcell_relax" and (len(base_parts) != 2 or base_parts[0] != "unitcell" or base_parts[1] not in {"relax_1", "relax_2"}):
-        errors.append(f"Expected unitcell/relax_1 or relax_2, got {rel}")
-    elif stage == "dos" and base_parts != ("dos",):
-        errors.append(f"Expected dos, got {rel}")
-    elif stage == "band" and base_parts != ("band",):
-        errors.append(f"Expected band, got {rel}")
-    elif stage == "phase_diagram_relax" and (len(base_parts) < 3 or base_parts[0] != "phase_diagram" or base_parts[-1] not in {"relax_1", "relax_2"}):
-        errors.append(f"Expected phase_diagram/<entry>/relax_{{1,2}}, got {rel}")
-    elif stage == "defect_static" and any(re.fullmatch(r"continue_[1-9]\d*", p) for p in parts):
-        errors.append(f"Non-relaxation stage {stage} must not use continue_n directory: {rel}")
-    return errors
+    if re.fullmatch(_STAGE_PATHS[stage], rel.as_posix()) is None:
+        return [f"Unexpected working directory for {stage}: {rel} (relative to {calc_root})"]
+    return []
 
 
 def infer_charge_from_path(calc_dir: Path) -> int | None:
-    for part in reversed(calc_dir.parts):
-        if part == "bulk":
-            return 0
-        m = re.fullmatch(r"charge_(-?\d+)", part)
-        if m:
-            return int(m.group(1))
-    return None
+    leaf = calc_dir.parent.name if re.fullmatch(r"continue_[1-9]\d*", calc_dir.name) else calc_dir.name
+    if leaf == "bulk":
+        return 0
+    match = re.fullmatch(r"charge_(-?\d+)", leaf)
+    return int(match.group(1)) if match else None
+
+
+def is_molecular_reference_cell(lattice: list[list[float]]) -> bool:
+    # Dot products check 20 Å sides and right angles, even for a rotated cube.
+    for i, vector in enumerate(lattice):
+        for j in range(i + 1):
+            dot = sum(a * b for a, b in zip(vector, lattice[j]))
+            expected = 20.0 ** 2 if i == j else 0.0
+            if not math.isclose(dot, expected, abs_tol=1e-3):  # Å², for rounded POSCAR vectors
+                return False
+    return True
+
+
+def gamma_only(kpoints: dict[str, Any], path: Path) -> bool:
+    if kpoints["kind"] == "automatic":
+        return (kpoints["mode"].startswith(("g", "m")) and kpoints["mesh"] == [1, 1, 1]
+                and len(kpoints["shift"]) == 3 and all(abs(s) < 1e-9 for s in kpoints["shift"]))
+    if kpoints["count"] != 1 or not kpoints["mode"].startswith(("r", "c", "k")):
+        return False
+    lines = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    try:
+        x, y, z, weight = map(float, lines[3].split()[:4])
+    except ValueError:
+        return False
+    return all(abs(coord) < 1e-9 for coord in (x, y, z)) and math.isfinite(weight) and weight > 0
 
 
 def check_submit_script(script_path: Path) -> list[str]:
@@ -170,7 +216,19 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
 
     # Stage rules
     rule = STAGE_RULES[args.stage]
-    for key, exp in rule["required"].items():
+    required_tags = dict(rule["required"])
+    if args.stage == "phase_diagram_relax":
+        required_tags["ISIF"] = 2 if args.molecular_reference else 3
+        if args.molecular_reference:
+            if len(poscar["species"]) != 1 or poscar["total_atoms"] < 2:
+                errors.append("A molecular elemental reference must contain multiple atoms of one element")
+            if not is_molecular_reference_cell(poscar["lattice"]):
+                errors.append("A molecular elemental reference requires a 20 Å cubic cell")
+            if not gamma_only(kpoints, calc_dir / "KPOINTS"):
+                errors.append("A molecular elemental reference requires Gamma-only sampling")
+    elif args.molecular_reference:
+        errors.append("--molecular-reference applies only to phase_diagram_relax")
+    for key, exp in required_tags.items():
         if key not in incar:
             errors.append(f"Missing required INCAR tag {key} (expected {exp})")
         elif not check_value_match(incar[key], exp):
@@ -202,17 +260,22 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
             if len(mags) != poscar["total_atoms"] or any(not math.isclose(m, 0.6, abs_tol=1e-6) for m in mags):
                 errors.append(f"MAGMOM must have {poscar['total_atoms']} moments of 0.6, got len={len(mags)}")
 
-        charge = args.charge if args.charge is not None else infer_charge_from_path(calc_dir)
+        path_charge = infer_charge_from_path(calc_dir)
+        if args.charge is not None and path_charge is not None and args.charge != path_charge:
+            errors.append(f"--charge {args.charge} conflicts with charge {path_charge} in the working directory")
+        charge = path_charge if path_charge is not None else args.charge
         if charge is None:
-            warnings.append("Could not infer defect charge q; pass --charge to verify NELECT")
-        elif len(potcar_meta) == len(poscar["species"]) and all(m.get("zval") is not None for m in potcar_meta):
+            errors.append("Could not infer defect charge q. Pass --charge to verify NELECT")
+        elif charge != 0 and "NELECT" not in incar:
+            errors.append(f"Missing NELECT for charge q={charge}")
+        if len(potcar_meta) != len(poscar["species"]) or any(
+            m["zval"] is None or not math.isfinite(m["zval"]) or m["zval"] <= 0 for m in potcar_meta
+        ):
+            errors.append("Cannot verify the electron count without a valid POTCAR ZVAL for each POSCAR species")
+        elif charge is not None and "NELECT" in incar:
             n_neutral = sum(c * m["zval"] for c, m in zip(poscar["counts"], potcar_meta))
             expected_nelect = n_neutral - charge
-            if charge == 0 and "NELECT" not in incar:
-                pass  # neutral bulk or explicit NELECT both valid
-            elif "NELECT" not in incar:
-                errors.append(f"Missing NELECT for charge q={charge} (expected {expected_nelect})")
-            elif not check_value_match(incar["NELECT"], expected_nelect):
+            if not check_value_match(incar["NELECT"], expected_nelect):
                 errors.append(f"NELECT={incar['NELECT']} != N_neutral - q = {expected_nelect} (N_neutral={n_neutral}, q={charge})")
 
         if kpoints["kind"] != "automatic" or kpoints["mesh"] != [1, 1, 1] or not all(abs(s) < 1e-9 for s in kpoints["shift"]) or not kpoints["mode"].startswith("g"):
@@ -248,6 +311,8 @@ def main() -> int:
     ap.add_argument("--aexx", type=float, default=None)
     ap.add_argument("--lmaxmix", type=int, default=None)
     ap.add_argument("--charge", type=int, default=None)
+    ap.add_argument("--molecular-reference", action="store_true",
+                    help="Validate an elemental molecule in phase_diagram_relax (default: crystalline phase)")
     ap.add_argument("--submit-script", default=None)
     args = ap.parse_args()
 

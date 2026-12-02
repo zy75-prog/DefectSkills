@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 from _vasp_io import parse_poscar, parse_potcar_metadata, sha256_bytes
@@ -55,6 +57,30 @@ def build_expected_bytes(poscar_path: Path, potcar_root: Path, overrides: dict[s
     return b"".join(chunks), sources
 
 
+def write_verified_potcar(output: Path, expected: bytes) -> bool:
+    try:
+        mode = output.stat().st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None:
+        if not stat.S_ISREG(mode):
+            raise OSError(f"Expected a regular POTCAR file: {output}")
+        if output.read_bytes() == expected:
+            return True  # Keep an already correct shared POTCAR linked.
+
+    # Stage on the destination filesystem. Replacing the directory entry leaves
+    # other hard links and the targets of symbolic links untouched.
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".potcar-") as staging:
+        candidate = Path(staging) / "POTCAR"
+        candidate.write_bytes(expected)
+        if candidate.read_bytes() != expected:
+            return False
+        if mode is not None:
+            candidate.chmod(mode & 0o777)
+        candidate.replace(output)
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Concatenate and byte-verify VASP POTCAR from POSCAR species order.")
     ap.add_argument("--poscar", required=True, help="Path to POSCAR")
@@ -64,9 +90,9 @@ def main() -> int:
     ap.add_argument("--verify-only", action="store_true", help="Verify existing POTCAR without writing")
     args = ap.parse_args()
 
-    poscar_path = Path(args.poscar).resolve()
+    poscar_path = Path(args.poscar).absolute()
     potcar_root = Path(args.potcar_dir).resolve()
-    out_path = Path(args.output).resolve() if args.output else poscar_path.with_name("POTCAR")
+    out_path = Path(args.output).absolute() if args.output else poscar_path.with_name("POTCAR")
     overrides = parse_map_args(args.map)
 
     expected_bytes, sources = build_expected_bytes(poscar_path, potcar_root, overrides)
@@ -89,8 +115,7 @@ def main() -> int:
         }, indent=2))
         return 0 if ok else 1
 
-    out_path.write_bytes(expected_bytes)
-    verified = out_path.read_bytes() == expected_bytes
+    verified = write_verified_potcar(out_path, expected_bytes)
     print(json.dumps({
         "ok": verified,
         "potcar": str(out_path),
