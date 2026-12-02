@@ -1,5 +1,9 @@
 # DefectSkills
 
+<p align="center">
+  <img src="figures/defectskills_logo.png" alt="DefectSkills logo" width="420">
+</p>
+
 DefectSkills is a set of structured prompts that serves as natural-language code for LLM-based agents performing first-principles calculations of point defects in semiconductors and insulators using VASP. It translates scientific expertise into explicit workflow instructions, decision points, validation criteria, and recovery procedures for calculation setup, execution, postprocessing, analysis, and data backup.
 
 Through human-in-the-loop decision points, researchers define the scientific objectives and material-specific requirements, while LLM-based agents execute and validate the prescribed workflow.
