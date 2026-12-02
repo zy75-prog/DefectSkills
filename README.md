@@ -4,9 +4,9 @@
   <img src="figures/defectskills_logo.png" alt="DefectSkills logo" width="420">
 </p>
 
-DefectSkills is a set of structured prompts that serves as natural-language code for LLM-based agents performing first-principles calculations of point defects in semiconductors and insulators using VASP. It translates scientific expertise into explicit workflow instructions, decision points, validation criteria, and recovery procedures for calculation setup, execution, postprocessing, analysis, and data backup.
+<div align="justify">
 
-Through human-in-the-loop decision points, researchers define the scientific objectives and material-specific requirements, while LLM-based agents execute and validate the prescribed workflow.
+DefectSkills provides structured prompts for AI agents performing first-principles point-defect calculations in semiconductors and insulators using VASP. The prompts guide setup, execution, postprocessing, validation, recovery, and backup, with researcher decisions at key stages.
 
 ![Overview of the DefectSkills workflow](figures/workflow_overview.png)
 
@@ -18,31 +18,28 @@ Paper: https://arxiv.org/abs/2611.05654
 
 ## Repository contents
 
-- `DefectSkills.tex`: LaTeX source containing an introductory summary and Sections II and III of the paper.
-- `DefectSkills.pdf`: Compiled version of `DefectSkills.tex`.
-- `skills/`: Markdown skills and the workflow graph.
-- `figures/`: Workflow and user-decision figures.
-- `optional_files/`: Optional reference scripts and input templates.
-- `scientific-validation/`: Optional scientific validation and follow-up guide (PDF and LaTeX source).
+- [Markdown skills](skills/README.md) organize the workflow by stage and include a workflow graph.
+- [DefectSkills.pdf](DefectSkills.pdf) contains the complete prompts.
+- [DefectSkills.tex](DefectSkills.tex) is the LaTeX source.
+- [figures/](figures/) contains the workflow and researcher decision diagrams.
+- [optional_files/](optional_files/) contains reference scripts and input templates.
+- [scientific-validation/](scientific-validation/) contains the optional scientific validation guide.
 
 ## How to use
 
-Choose either format to guide the agent.
+1. Open a new agent session, such as a Codex chat.
+   - **Markdown skills.** Make this repository available to the agent and give it the [skills page](skills/README.md) as its starting point.
+   - **PDF.** Attach [DefectSkills.pdf](DefectSkills.pdf).
+2. Connect the agent to the authorized compute cluster and provide the absolute parent directory for the calculations.
+3. Send a request like this, replacing the bracketed text.
 
-- [**PDF**](DefectSkills.pdf) — The complete DefectSkills prompts in one document.
-- [**Markdown skills**](skills/README.md) — The workflow organized by stage, with a workflow graph and an optional scientific validation skill.
+   > I want to study [point defects or defect properties] in [material formula] using DefectSkills.
 
-1. Open a new Codex chat.
-2. Connect the agent to the authorized compute cluster.
-3. Attach `DefectSkills.pdf` or give the agent `skills/README.md` as its starting point. Instruct it to follow the selected prompts.
-4. Provide the target-material formula and absolute parent directory.
-5. Supply the requested scientific inputs and make decisions at the defined human-in-the-loop decision points.
-
-Optional reference scripts and input templates are available in `optional_files/`.
+4. Answer the agent’s setup questions and confirm the calculation settings.
 
 ## Scientific validation and follow-up
 
-This optional companion guides the review of point-defect results after postprocessing and helps identify cases that warrant follow-up calculations.
+Use this optional guide after postprocessing to assess result reliability and identify follow-up calculations.
 
 - [Read the guide (PDF)](scientific-validation/scientific-validation.pdf)
 - [Use the Markdown skill](skills/scientific-validation/SKILL.md)
@@ -51,3 +48,5 @@ This optional companion guides the review of point-defect results after postproc
 ## License
 
 The natural-language prompts and original figures are licensed under CC BY 4.0, while the files in `optional_files/` are licensed under the MIT License. `DefectSkills.pdf` remains subject to the license stated on arXiv. See [LICENSE.md](LICENSE.md) for details and pydefect attribution.
+
+</div>
