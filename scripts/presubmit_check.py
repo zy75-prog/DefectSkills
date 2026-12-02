@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Pre-submission validator for DefectSkills VASP calculation directories."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from _vasp_io import (
+    parse_incar,
+    parse_kpoints,
+    parse_magmom_list,
+    parse_poscar,
+    parse_potcar_metadata,
+    parse_vasp_bool,
+)
+
+STAGE_RULES: dict[str, dict[str, Any]] = {
+    "unitcell_relax": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "ISIF": 3, "IBRION": 2, "NSW": 200, "EDIFFG": -0.01, "EDIFF": 1e-6, "ISMEAR": 0, "SIGMA": 0.01, "LWAVE": False, "LCHARG": False, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"LREAL", "ISPIN"},
+    },
+    "dos": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "EDIFF": 1e-6, "ISMEAR": 0, "NEDOS": 10001, "LORBIT": 11, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"IBRION", "NSW", "EDIFFG", "ISIF", "LREAL"},
+    },
+    "band": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "EDIFF": 1e-6, "ISMEAR": 0, "SIGMA": 0.01, "LORBIT": 11, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"IBRION", "NSW", "EDIFFG", "ISIF", "NEDOS", "LREAL"},
+    },
+    "dielectric_pbe": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "EDIFF": 1e-8, "ISMEAR": 0, "SIGMA": 0.01, "LEPSILON": True, "IBRION": 8, "NSW": 1},
+        "forbidden": {"LHFCALC", "HFSCREEN", "AEXX", "PRECFOCK", "LOPTICS", "EDIFFG", "ISIF", "LREAL", "NEDOS"},
+    },
+    "dielectric_ionic": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "EDIFF": 1e-8, "ISMEAR": 0, "SIGMA": 0.01, "LEPSILON": True, "IBRION": 8, "NSW": 1},
+        "forbidden": {"LHFCALC", "HFSCREEN", "AEXX", "PRECFOCK", "LOPTICS", "EDIFFG", "ISIF", "LREAL", "NEDOS"},
+    },
+    "dielectric_electronic": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "EDIFF": 1e-8, "ISMEAR": 0, "SIGMA": 0.01, "LOPTICS": True, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"LEPSILON", "IBRION", "NSW", "EDIFFG", "ISIF", "LREAL"},
+    },
+    "phase_diagram_relax": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "IBRION": 2, "NSW": 200, "EDIFFG": -0.01, "EDIFF": 1e-6, "ISMEAR": 0, "SIGMA": 0.01, "LWAVE": False, "LCHARG": False, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"LREAL"},
+    },
+    "defect_pbe_screen": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "ISPIN": 2, "ISYM": 0, "ISIF": 2, "IBRION": 2, "NSW": 200, "EDIFFG": -0.01, "EDIFF": 1e-5, "ISMEAR": 0, "SIGMA": 0.05, "LREAL": "Auto", "LWAVE": False, "LCHARG": False},
+        "forbidden": {"LHFCALC", "HFSCREEN", "AEXX", "PRECFOCK"},
+    },
+    "defect_relax": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "ISPIN": 2, "ISYM": 0, "ISIF": 2, "IBRION": 2, "NSW": 200, "EDIFFG": -0.01, "EDIFF": 1e-5, "ISMEAR": 0, "SIGMA": 0.05, "LREAL": "Auto", "PRECFOCK": "Fast", "LWAVE": False, "LCHARG": False, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": set(),
+    },
+    "defect_static": {
+        "required": {"ISTART": 0, "ICHARG": 2, "PREC": "Accurate", "LASPH": True, "ISPIN": 2, "ISYM": 0, "EDIFF": 1e-6, "ISMEAR": 0, "SIGMA": 0.01, "LREAL": False, "LWAVE": True, "LCHARG": True, "LORBIT": 11, "LVHAR": True, "LHFCALC": True, "HFSCREEN": 0.2},
+        "forbidden": {"IBRION", "NSW", "EDIFFG", "ISIF"},
+    },
+}
+
+
+def check_value_match(actual_raw: str, expected: Any) -> bool:
+    if isinstance(expected, bool):
+        return parse_vasp_bool(actual_raw) is expected
+    if isinstance(expected, int):
+        try:
+            return int(float(actual_raw)) == expected and float(actual_raw) == float(expected)
+        except ValueError:
+            return False
+    if isinstance(expected, float):
+        try:
+            return math.isclose(float(actual_raw.replace("D", "E").replace("d", "e")), expected, rel_tol=1e-9, abs_tol=1e-12)
+        except ValueError:
+            return False
+    return actual_raw.strip().lower() == str(expected).strip().lower()
+
+
+def check_path_hierarchy(calc_dir: Path, calc_root: Path | None, stage: str) -> list[str]:
+    errors: list[str] = []
+    if calc_root is None:
+        return errors
+    try:
+        rel = calc_dir.resolve().relative_to(calc_root.resolve())
+    except ValueError:
+        return [f"Working directory {calc_dir} is not inside calc_root {calc_root}"]
+
+    parts = rel.parts
+    if not parts:
+        return [f"Calculation directory cannot be the calc_root itself: {calc_dir}"]
+    # Strip trailing continue_n for relaxation stages
+    base_parts = parts[:-1] if re.fullmatch(r"continue_[1-9]\d*", parts[-1]) else parts
+    if stage in {"defect_pbe_screen", "defect_relax", "defect_static"} and not base_parts[0] == "defect":
+        errors.append(f"Expected defect/... path for {stage}, got {rel}")
+    elif stage == "unitcell_relax" and (len(base_parts) != 2 or base_parts[0] != "unitcell" or base_parts[1] not in {"relax_1", "relax_2"}):
+        errors.append(f"Expected unitcell/relax_1 or relax_2, got {rel}")
+    elif stage == "dos" and base_parts != ("dos",):
+        errors.append(f"Expected dos, got {rel}")
+    elif stage == "band" and base_parts != ("band",):
+        errors.append(f"Expected band, got {rel}")
+    elif stage == "phase_diagram_relax" and (len(base_parts) < 3 or base_parts[0] != "phase_diagram" or base_parts[-1] not in {"relax_1", "relax_2"}):
+        errors.append(f"Expected phase_diagram/<entry>/relax_{{1,2}}, got {rel}")
+    elif stage == "defect_static" and any(re.fullmatch(r"continue_[1-9]\d*", p) for p in parts):
+        errors.append(f"Non-relaxation stage {stage} must not use continue_n directory: {rel}")
+    return errors
+
+
+def infer_charge_from_path(calc_dir: Path) -> int | None:
+    for part in reversed(calc_dir.parts):
+        if part == "bulk":
+            return 0
+        m = re.fullmatch(r"charge_(-?\d+)", part)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def check_submit_script(script_path: Path) -> list[str]:
+    errors: list[str] = []
+    if not script_path.is_file():
+        return [f"Submission script missing: {script_path}"]
+    text = script_path.read_text(encoding="utf-8", errors="replace")
+    is_slurm = "#SBATCH" in text
+    is_pbs = "#PBS" in text
+    if not (is_slurm or is_pbs):
+        errors.append(f"No #SBATCH or #PBS directives found in {script_path}")
+        return errors
+    if is_slurm:
+        for flag, desc in [("-A ", "allocation account"), ("-q ", "queue/qos (-q or -p)"), ("-t ", "wall-time (-t or --time)")]:
+            if flag == "-q " and ("-q " not in text and "--qos" not in text and "-p " not in text and "--partition" not in text):
+                errors.append(f"Missing Slurm {desc}")
+            elif flag == "-t " and ("-t " not in text and "--time" not in text):
+                errors.append(f"Missing Slurm {desc}")
+            elif flag == "-A " and ("-A " not in text and "--account" not in text):
+                errors.append(f"Missing Slurm {desc}")
+    return errors
+
+
+def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
+    calc_dir = Path(args.calc_dir).resolve()
+    calc_root = Path(args.calc_root).resolve() if args.calc_root else None
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    errors.extend(check_path_hierarchy(calc_dir, calc_root, args.stage))
+
+    required_files = ["INCAR", "POSCAR", "KPOINTS", "POTCAR"]
+    missing = [f for f in required_files if not (calc_dir / f).is_file()]
+    if missing:
+        return {"ok": False, "calc_dir": str(calc_dir), "errors": errors + [f"Missing required files: {missing}"], "warnings": warnings}
+
+    incar = parse_incar(calc_dir / "INCAR")
+    poscar = parse_poscar(calc_dir / "POSCAR")
+    potcar_meta = parse_potcar_metadata(calc_dir / "POTCAR")
+    kpoints = parse_kpoints(calc_dir / "KPOINTS")
+
+    # Species count / POTCAR alignment
+    if len(potcar_meta) != len(poscar["species"]):
+        errors.append(f"POTCAR dataset count ({len(potcar_meta)}) != POSCAR species count ({len(poscar['species'])})")
+    else:
+        for sp, pmeta in zip(poscar["species"], potcar_meta):
+            titel = pmeta.get("titel") or ""
+            ds_token = titel.split()[1] if len(titel.split()) > 1 else titel
+            if ds_token.split("_")[0] != sp:
+                errors.append(f"Species order mismatch: POSCAR {sp!r} vs POTCAR TITEL {titel!r}")
+
+    # Stage rules
+    rule = STAGE_RULES[args.stage]
+    for key, exp in rule["required"].items():
+        if key not in incar:
+            errors.append(f"Missing required INCAR tag {key} (expected {exp})")
+        elif not check_value_match(incar[key], exp):
+            errors.append(f"INCAR {key}={incar[key]!r} does not match expected {exp!r}")
+    for key in rule["forbidden"]:
+        if key in incar:
+            errors.append(f"INCAR tag {key} must be unset/removed for stage {args.stage}")
+
+    if args.encut is not None:
+        if "ENCUT" not in incar or not check_value_match(incar["ENCUT"], args.encut):
+            errors.append(f"ENCUT mismatch: expected {args.encut}, got {incar.get('ENCUT')}")
+    elif "ENCUT" not in incar:
+        errors.append("Missing required INCAR tag ENCUT")
+
+    if args.aexx is not None and "LHFCALC" in rule["required"]:
+        if "AEXX" not in incar or not check_value_match(incar["AEXX"], args.aexx):
+            errors.append(f"AEXX mismatch: expected {args.aexx}, got {incar.get('AEXX')}")
+
+    if args.lmaxmix is not None:
+        if "LMAXMIX" not in incar or not check_value_match(incar["LMAXMIX"], args.lmaxmix):
+            errors.append(f"LMAXMIX mismatch: expected {args.lmaxmix}, got {incar.get('LMAXMIX')}")
+
+    # Defect-specific checks: MAGMOM and NELECT
+    if args.stage.startswith("defect_"):
+        if "MAGMOM" not in incar:
+            errors.append("Missing MAGMOM for spin-polarized defect calculation")
+        else:
+            mags = parse_magmom_list(incar["MAGMOM"])
+            if len(mags) != poscar["total_atoms"] or any(not math.isclose(m, 0.6, abs_tol=1e-6) for m in mags):
+                errors.append(f"MAGMOM must have {poscar['total_atoms']} moments of 0.6, got len={len(mags)}")
+
+        charge = args.charge if args.charge is not None else infer_charge_from_path(calc_dir)
+        if charge is None:
+            warnings.append("Could not infer defect charge q; pass --charge to verify NELECT")
+        elif len(potcar_meta) == len(poscar["species"]) and all(m.get("zval") is not None for m in potcar_meta):
+            n_neutral = sum(c * m["zval"] for c, m in zip(poscar["counts"], potcar_meta))
+            expected_nelect = n_neutral - charge
+            if charge == 0 and "NELECT" not in incar:
+                pass  # neutral bulk or explicit NELECT both valid
+            elif "NELECT" not in incar:
+                errors.append(f"Missing NELECT for charge q={charge} (expected {expected_nelect})")
+            elif not check_value_match(incar["NELECT"], expected_nelect):
+                errors.append(f"NELECT={incar['NELECT']} != N_neutral - q = {expected_nelect} (N_neutral={n_neutral}, q={charge})")
+
+        if kpoints["kind"] != "automatic" or kpoints["mesh"] != [1, 1, 1] or not all(abs(s) < 1e-9 for s in kpoints["shift"]) or not kpoints["mode"].startswith("g"):
+            errors.append(f"Defect KPOINTS must be Gamma-centered 1x1x1 with zero shift, got {kpoints}")
+
+    if args.stage == "unitcell_relax" and kpoints["kind"] == "automatic":
+        if not kpoints["mode"].startswith("g"):
+            errors.append(f"Unit-cell KPOINTS must be Gamma-centered, got {kpoints['mode']}")
+        for idx, (n_i, a_i) in enumerate(zip(kpoints["mesh"], poscar["lengths"]), start=1):
+            if n_i * a_i <= 30.0:
+                errors.append(f"K-mesh N_{idx}*a_{idx} = {n_i}*{a_i:.3f} = {n_i*a_i:.3f} <= 30 A")
+
+    if args.submit_script:
+        errors.extend(check_submit_script(Path(args.submit_script)))
+
+    return {
+        "ok": len(errors) == 0,
+        "calc_dir": str(calc_dir),
+        "stage": args.stage,
+        "atoms": poscar["total_atoms"],
+        "species": poscar["species"],
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Pre-submission validation for DefectSkills VASP jobs.")
+    ap.add_argument("calc_dir", help="Calculation working directory")
+    ap.add_argument("--stage", required=True, choices=sorted(STAGE_RULES.keys()))
+    ap.add_argument("--calc-root", default=None, help="Calculation root directory for path validation")
+    ap.add_argument("--encut", type=float, default=None)
+    ap.add_argument("--aexx", type=float, default=None)
+    ap.add_argument("--lmaxmix", type=int, default=None)
+    ap.add_argument("--charge", type=int, default=None)
+    ap.add_argument("--submit-script", default=None)
+    args = ap.parse_args()
+
+    res = validate_dir(args)
+    print(json.dumps(res, indent=2))
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
