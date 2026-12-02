@@ -60,7 +60,8 @@ class PresubmitPhysicsTests(unittest.TestCase):
                                    expected_errors=() if isif == required else ("ISIF",))
 
     def test_molecular_reference_requires_elemental_composition_and_cubic_cell(self):
-        calc = self.write_inputs("phase_diagram/mp-123_O2/relax_1", "EDIFF=1e-6; SIGMA=0.01; ISIF=2")
+        calc = self.write_inputs("phase_diagram/mp-123_O2/relax_1",
+                                 "EDIFF=1e-6; SIGMA=0.01; ISIF=2; ISPIN=2; NUPDOWN=2")
         make_poscar(calc / "POSCAR", ["O"], [2], lattice_a=10)
         self.check(calc, "phase_diagram_relax", "--molecular-reference", expected_errors=("20 Å cubic",))
         make_poscar(calc / "POSCAR", ["O"], [2], lattice_a=20)
@@ -78,7 +79,8 @@ class PresubmitPhysicsTests(unittest.TestCase):
         self.check(calc, "phase_diagram_relax", "--molecular-reference", expected_errors=("one element",))
 
     def test_molecular_reference_requires_gamma_only(self):
-        calc = self.write_inputs("phase_diagram/mp-123_O2/relax_2", "EDIFF=1e-6; SIGMA=0.01; ISIF=2")
+        calc = self.write_inputs("phase_diagram/mp-123_O2/relax_2",
+                                 "EDIFF=1e-6; SIGMA=0.01; ISIF=2; ISPIN=2; NUPDOWN=2")
         for sampling, errors in (
             ("0\nGamma\n2 2 2\n", ("Gamma-only",)),
             ("0\nGamma\n1 1 1\n0.5 0 0\n", ("Gamma-only",)),
@@ -88,6 +90,81 @@ class PresubmitPhysicsTests(unittest.TestCase):
             with self.subTest(sampling=sampling):
                 (calc / "KPOINTS").write_text("Mesh\n" + sampling)
                 self.check(calc, "phase_diagram_relax", "--molecular-reference", expected_errors=errors)
+        (calc / "KPOINTS").write_text("\n1\nReciprocal\n0 0 0 1D+00\n")
+        self.check(calc, "phase_diagram_relax", "--molecular-reference")
+
+    def test_molecular_oxygen_triplet(self):
+        cases = [
+            ("", ("ISPIN",)), ("ISPIN=1; NUPDOWN=2", ("ISPIN",)),
+            ("ISPIN=2; NUPDOWN=0; MAGMOM=2*1", ("NUPDOWN",)),
+            ("ISPIN=2; NUPDOWN=2", ()), ("ISPIN=2", ()),
+            ("ISPIN=2; MAGMOM=2*-1.2; NUPDOWN=-1", ()),
+            ("ISPIN=2; MAGMOM=1 -1", ("MAGMOM",)),
+            ("ISPIN=2; MAGMOM=nonsense", ("MAGMOM",)),
+        ]
+        for settings, errors in cases:
+            with self.subTest(settings=settings):
+                calc = self.write_inputs("phase_diagram/O2/relax_2",
+                                         "EDIFF=1e-6; SIGMA=0.01; ISIF=2; " + settings)
+                self.check(calc, "phase_diagram_relax", "--molecular-reference", expected_errors=errors)
+
+    def test_molecular_oxygen_rule_does_not_apply_to_nitrogen(self):
+        calc = self.write_inputs("phase_diagram/N2/relax_1", "EDIFF=1e-6; SIGMA=0.01; ISIF=2; ISPIN=1")
+        (calc / "POSCAR").write_text((calc / "POSCAR").read_text().replace("\nO\n", "\nN\n"))
+        (calc / "POTCAR").write_text("TITEL = PAW_PBE N\nZVAL = 5;\nEnd of Dataset\n")
+        self.check(calc, "phase_diagram_relax", "--molecular-reference")
+
+    def optical_inputs(self, tags):
+        calc = self.write_inputs("dielectric/electronic", "")
+        (calc / "INCAR").write_text(
+            "ISTART=0; ICHARG=2; ENCUT=400; PREC=Accurate; LASPH=T; LHFCALC=T; HFSCREEN=0.2\n"
+            "EDIFF=1e-8; ISMEAR=0; SIGMA=0.01; LOPTICS=T\n" + tags + "\n"
+        )
+        dos = self.root / "dos"
+        dos.mkdir(exist_ok=True)
+        (dos / "KPOINTS").write_bytes((calc / "KPOINTS").read_bytes())
+        return calc, dos
+
+    def test_optical_uses_effective_dos_band_count(self):
+        calc, dos = self.optical_inputs("NBANDS=48; NEDOS=4000")
+        (dos / "INCAR").write_text("NBANDS = 20\n")
+        (dos / "OUTCAR").write_text(" number of bands    NBANDS= 24\n")
+        self.check(calc, "dielectric_electronic")
+        self.check(calc, "dielectric_electronic", "--dos-nbands", "20", expected_errors=("NBANDS",))
+        (calc / "INCAR").write_text((calc / "INCAR").read_text().replace("NBANDS=48", "NBANDS=40"))
+        self.check(calc, "dielectric_electronic", expected_errors=("NBANDS",))
+
+    def test_optical_reads_vasprun_parameters_not_incar(self):
+        calc, dos = self.optical_inputs("NBANDS=48; NEDOS=4000")
+        (dos / "vasprun.xml").write_text(
+            '<modeling><incar><i name="NBANDS">20</i></incar>'
+            '<parameters><separator name="electronic"><i type="int" name="NBANDS">24</i>'
+            '</separator></parameters></modeling>'
+        )
+        self.check(calc, "dielectric_electronic")
+        (dos / "OUTCAR").write_text(" number of bands    NBANDS= 25\n")
+        self.check(calc, "dielectric_electronic", expected_errors=("NBANDS",))
+
+    def test_optical_reference_unavailable_and_input_only_reference(self):
+        calc, dos = self.optical_inputs("NBANDS=48; NEDOS=4000")
+        (dos / "INCAR").write_text("NBANDS = 24\n")
+        self.check(calc, "dielectric_electronic", expected_errors=("NBANDS",))
+        self.check(calc, "dielectric_electronic", "--dos-nbands", "24")
+        (dos / "OUTCAR").write_text("No effective band count here.\n")
+        self.check(calc, "dielectric_electronic", "--dos-nbands", "24", expected_errors=("NBANDS",))
+
+    def test_optical_requires_both_tags_and_allows_confirmed_frequency_grid(self):
+        for tags, options, errors in (
+            ("", (), ("NEDOS", "NBANDS")),
+            ("NBANDS=48", (), ("NEDOS",)), ("NEDOS=4000", (), ("NBANDS",)),
+            ("NEDOS=10001; NBANDS=48", (), ("NEDOS",)),
+            ("NEDOS=6000; NBANDS=48", ("--optical-nedos", "6000"), ()),
+            ("NEDOS=1; NBANDS=48", ("--optical-nedos", "1"), ("NEDOS",)),
+        ):
+            with self.subTest(tags=tags, options=options):
+                calc, dos = self.optical_inputs(tags)
+                (dos / "OUTCAR").write_text(" number of bands    NBANDS= 24\n")
+                self.check(calc, "dielectric_electronic", *options, expected_errors=errors)
 
     def defect_inputs(self, folder, nelect, zval=6):
         tags = ("ISIF=2; EDIFF=1e-5; SIGMA=0.05; LREAL=Auto; PRECFOCK=Fast\n"

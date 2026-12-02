@@ -143,6 +143,15 @@ def _det3(m: list[list[float]]) -> float:
     )
 
 
+def potcar_element(titel: str) -> str | None:
+    """Read the element from a TITEL dataset label such as Ba_sv or H.5."""
+    fields = titel.split()
+    if len(fields) < 2:
+        return None
+    element = re.match(r"([A-Z][a-z]?)(?=$|[._0-9])", fields[1])
+    return element.group(1) if element else None
+
+
 def parse_potcar_metadata(path: Path) -> list[dict[str, Any]]:
     """Extract per-species TITEL, ZVAL, and ENMAX from a POTCAR file."""
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -165,16 +174,33 @@ def parse_potcar_metadata(path: Path) -> list[dict[str, Any]]:
 
 
 def parse_kpoints(path: Path) -> dict[str, Any]:
-    lines = [l.strip() for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
-    if len(lines) < 4:
+    # The first physical line is a comment (possibly empty). IBZKPT may also
+    # have a tetrahedron section after its declared number of points.
+    content = path.read_text(encoding="utf-8", errors="replace").splitlines()[1:]
+    lines = [line.strip() for line in content if line.strip()]
+    if len(lines) < 3:
         raise ValueError(f"KPOINTS file too short: {path}")
-    n_kpts = int(lines[1].split()[0])
-    mode = lines[2].lower()
+    n_kpts = int(lines[0].split()[0])
+    mode = lines[1].lower()
     if n_kpts == 0:
-        mesh = [int(x) for x in lines[3].split()[:3]]
-        shift = [float(x) for x in lines[4].split()[:3]] if len(lines) >= 5 else [0.0, 0.0, 0.0]
+        if not mode.startswith(("g", "m")):
+            raise ValueError(f"Expected a Gamma or Monkhorst-Pack regular mesh in {path}")
+        mesh = [int(x) for x in lines[2].split()[:3]]
+        shift = [float(x) for x in lines[3].split()[:3]] if len(lines) > 3 else [0., 0., 0.]
+        if len(mesh) != 3 or min(mesh) < 1 or len(shift) != 3 or not all(map(math.isfinite, shift)):
+            raise ValueError(f"Invalid KPOINTS mesh dimensions or shift in {path}")
         return {"kind": "automatic", "mode": mode, "mesh": mesh, "shift": shift}
-    return {"kind": "explicit", "mode": mode, "count": n_kpts}
+    if mode.startswith("l"):
+        raise ValueError(f"Line-mode KPOINTS cannot supply the weighted mesh required in {path}")
+    if n_kpts < 1 or len(lines) - 2 < n_kpts:
+        raise ValueError(f"KPOINTS count does not match the available points in {path}")
+    points = []
+    for row in lines[2:2 + n_kpts]:
+        fields = [float(v.replace("D", "E").replace("d", "e")) for v in row.split()[:4]]
+        if len(fields) != 4 or not all(map(math.isfinite, fields)) or fields[3] < 0:
+            raise ValueError(f"Expected three finite coordinates and a nonnegative weight in {path}")
+        points.append((tuple(fields[:3]), fields[3]))
+    return {"kind": "explicit", "mode": mode, "count": n_kpts, "points": points}
 
 
 def parse_vasprun_energy(path: Path) -> float | None:

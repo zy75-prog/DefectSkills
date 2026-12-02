@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import stat
 import sys
 import tempfile
 from pathlib import Path
 
-from _vasp_io import parse_poscar, parse_potcar_metadata, sha256_bytes
+from _vasp_io import ENMAX_RE, ZVAL_RE, parse_poscar, potcar_element, sha256_bytes
 
 
 def resolve_dataset(potcar_root: Path, species: str, overrides: dict[str, str]) -> Path:
@@ -35,6 +37,27 @@ def parse_map_args(items: list[str]) -> dict[str, str]:
     return mapping
 
 
+def source_metadata(raw: bytes, source: Path, species: str) -> dict:
+    """Validate the single PAW record whose original bytes will be copied."""
+    text = raw.decode("utf-8", errors="replace")
+    records = re.split(r"^[ \t]*End of Dataset[ \t]*\r?$", text, flags=re.MULTILINE)
+    if len(records) != 2 or records[1].strip():
+        raise ValueError(f"Expected one complete POTCAR dataset in {source}")
+    titles = re.findall(r"^[ \t]*TITEL[ \t]*=[ \t]*([^\r\n]*)", records[0], flags=re.MULTILINE)
+    if len(titles) != 1:
+        raise ValueError(f"Expected one TITEL in {source}")
+    titel = titles[0].strip()
+    if potcar_element(titel) != species:
+        raise ValueError(f"POTCAR TITEL in {source} does not identify POSCAR element {species}")
+    zval = ZVAL_RE.search(records[0])
+    enmax = ENMAX_RE.search(records[0])
+    return {
+        "titel": titel,
+        "zval": float(zval[1]) if zval else None,
+        "enmax": float(enmax[1]) if enmax else None,
+    }
+
+
 def build_expected_bytes(poscar_path: Path, potcar_root: Path, overrides: dict[str, str]) -> tuple[bytes, list[dict]]:
     poscar = parse_poscar(poscar_path)
     chunks: list[bytes] = []
@@ -43,7 +66,7 @@ def build_expected_bytes(poscar_path: Path, potcar_root: Path, overrides: dict[s
         src = resolve_dataset(potcar_root, sp, overrides)
         raw = src.read_bytes()
         chunks.append(raw)
-        meta = parse_potcar_metadata(src)
+        metadata = source_metadata(raw, src, sp)
         sources.append(
             {
                 "species": sp,
@@ -51,10 +74,52 @@ def build_expected_bytes(poscar_path: Path, potcar_root: Path, overrides: dict[s
                 "source_path": str(src),
                 "bytes": len(raw),
                 "sha256": sha256_bytes(raw),
-                "metadata": meta[0] if meta else {},
+                "metadata": metadata,
             }
         )
     return b"".join(chunks), sources
+
+
+def protect_source_library(output: Path, library: Path, sources: list[dict]) -> None:
+    # Check both the requested path and the physical directory in which replace()
+    # will operate. Either can be inside the library when directories are linked.
+    destination = output.parent.resolve() / output.name
+    parent_stats = [p.stat() for p in set(output.parents) | set(destination.parents)]
+    library_stat = library.stat()
+    if any(os.path.samestat(parent, library_stat) for parent in parent_stats):
+        raise ValueError(f"Output must be outside the source POTCAR library: {output}")
+
+    # Either supported layout (library/<dataset> or library/<dataset>/POTCAR)
+    # can link to a backing store. Check even unused datasets, using only
+    # directory/link metadata. Never recursively walk a shared library.
+    source_entries = {Path(source["source_path"]) for source in sources}
+    with os.scandir(library) as datasets:
+        for dataset in datasets:
+            if dataset.is_dir():
+                if dataset.is_symlink() and any(os.path.samestat(p, dataset.stat()) for p in parent_stats):
+                    raise ValueError(f"Output is inside a linked POTCAR library directory: {output}")
+                potcar = Path(dataset.path) / "POTCAR"
+                if potcar.is_symlink():
+                    source_entries.add(potcar)
+            elif dataset.is_symlink():
+                source_entries.add(Path(dataset.path))
+
+    # Protect the actual file and each intermediate file link. Distinct hard
+    # links in a calculation remain safe because replacement is atomic.
+    checked = set()
+    for entry in source_entries:
+        while True:
+            physical_entry = entry.parent.resolve() / entry.name
+            if physical_entry in checked:
+                break
+            checked.add(physical_entry)
+            if physical_entry == destination or (
+                    entry.name.casefold() == output.name.casefold() and output.exists() and entry.exists()
+                    and entry.parent.samefile(output.parent) and entry.samefile(output)):
+                raise ValueError(f"Output would replace a source POTCAR dataset or its link: {output}")
+            if not entry.is_symlink():
+                break
+            entry = entry.parent / entry.readlink()
 
 
 def write_verified_potcar(output: Path, expected: bytes) -> bool:
@@ -90,6 +155,14 @@ def main() -> int:
     ap.add_argument("--verify-only", action="store_true", help="Verify existing POTCAR without writing")
     args = ap.parse_args()
 
+    try:
+        return run(args)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+
+def run(args: argparse.Namespace) -> int:
     poscar_path = Path(args.poscar).absolute()
     potcar_root = Path(args.potcar_dir).resolve()
     out_path = Path(args.output).absolute() if args.output else poscar_path.with_name("POTCAR")
@@ -115,6 +188,7 @@ def main() -> int:
         }, indent=2))
         return 0 if ok else 1
 
+    protect_source_library(out_path, potcar_root, sources)
     verified = write_verified_potcar(out_path, expected_bytes)
     print(json.dumps({
         "ok": verified,

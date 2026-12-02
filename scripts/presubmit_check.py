@@ -8,9 +8,11 @@ import json
 import math
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from _host_kpoints import check_host_mesh
 from _vasp_io import (
     parse_incar,
     parse_kpoints,
@@ -18,6 +20,7 @@ from _vasp_io import (
     parse_poscar,
     parse_potcar_metadata,
     parse_vasp_bool,
+    potcar_element,
 )
 
 STAGE_RULES: dict[str, dict[str, Any]] = {
@@ -151,18 +154,74 @@ def is_molecular_reference_cell(lattice: list[list[float]]) -> bool:
     return True
 
 
-def gamma_only(kpoints: dict[str, Any], path: Path) -> bool:
+def gamma_only(kpoints: dict[str, Any]) -> bool:
     if kpoints["kind"] == "automatic":
         return (kpoints["mode"].startswith(("g", "m")) and kpoints["mesh"] == [1, 1, 1]
                 and len(kpoints["shift"]) == 3 and all(abs(s) < 1e-9 for s in kpoints["shift"]))
     if kpoints["count"] != 1 or not kpoints["mode"].startswith(("r", "c", "k")):
         return False
-    lines = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    point, weight = kpoints["points"][0]
+    return all(abs(coord) < 1e-9 for coord in point) and weight > 0
+
+
+def check_oxygen_triplet(incar: dict[str, str], errors: list[str], warnings: list[str]) -> None:
+    if not check_value_match(incar.get("ISPIN", ""), 2):
+        errors.append("An O2 molecular triplet requires ISPIN = 2")
+        return
+    nupdown = incar.get("NUPDOWN", "-1")
+    constrained = check_value_match(nupdown, 2)
+    if not constrained and not check_value_match(nupdown, -1):
+        errors.append("For an O2 triplet, use NUPDOWN = 2 or leave the spin unconstrained")
+        return
+    # With ICHARG=2, the default is one initial Bohr magneton per O atom.
     try:
-        x, y, z, weight = map(float, lines[3].split()[:4])
+        moments = parse_magmom_list(incar.get("MAGMOM", "2*1"))
     except ValueError:
-        return False
-    return all(abs(coord) < 1e-9 for coord in (x, y, z)) and math.isfinite(weight) and weight > 0
+        moments = []
+    if len(moments) != 2 or not all(math.isfinite(m) for m in moments):
+        errors.append("O2 MAGMOM must contain two finite initial moments")
+    elif not constrained and math.isclose(sum(moments), 0.0, abs_tol=1e-8):
+        errors.append("Unconstrained O2 MAGMOM must seed a net moment for the triplet")
+    elif not constrained:
+        warnings.append("O2 has unconstrained spin. Verify a final moment of 2 Bohr magnetons in magnitude")
+    elif not math.isclose(sum(moments), 2.0, abs_tol=1e-6):
+        warnings.append("The initial O2 MAGMOM sum differs from the constrained NUPDOWN = 2")
+
+
+def effective_dos_nbands(dos: Path, supplied: int | None) -> int:
+    """Read VASP's effective count after parallelization, rather than the INCAR request."""
+    reported = {}
+    outcar = dos / "OUTCAR"
+    if outcar.is_file():
+        with outcar.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                match = re.search(r"number of bands\s+NBANDS\s*=\s*(\d+)\b", line, re.IGNORECASE)
+                if match:
+                    reported["OUTCAR"] = int(match.group(1))
+                    break
+    xml = dos / "vasprun.xml"
+    if xml.is_file():
+        # The effective parameters precede the eigenvalues and other large arrays.
+        with xml.open("rb") as stream:
+            for _, elem in ET.iterparse(stream):
+                if elem.tag == "parameters":
+                    value = elem.findtext(".//i[@name='NBANDS']")
+                    if value is not None:
+                        reported["vasprun.xml"] = int(value)
+                    break
+    if reported:
+        counts = set(reported.values())
+        if len(counts) != 1 or min(counts) < 1:
+            raise ValueError(f"Inconsistent or invalid effective DOS NBANDS: {reported}")
+        count = counts.pop()
+        if supplied is not None and supplied != count:
+            raise ValueError(f"--dos-nbands {supplied} disagrees with effective DOS NBANDS = {count}")
+        return count
+    if outcar.exists() or xml.exists():
+        raise ValueError("DOS output exists but does not report an effective NBANDS")
+    if supplied is None or supplied < 1:
+        raise ValueError("Missing effective DOS NBANDS. For an input-only check, supply a positive --dos-nbands")
+    return supplied
 
 
 def check_submit_script(script_path: Path) -> list[str]:
@@ -193,16 +252,22 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
     warnings: list[str] = []
 
     errors.extend(check_path_hierarchy(calc_dir, calc_root, args.stage))
+    if errors:
+        return {"ok": False, "calc_dir": str(calc_dir), "stage": args.stage, "errors": errors, "warnings": warnings}
 
     required_files = ["INCAR", "POSCAR", "KPOINTS", "POTCAR"]
     missing = [f for f in required_files if not (calc_dir / f).is_file()]
     if missing:
         return {"ok": False, "calc_dir": str(calc_dir), "errors": errors + [f"Missing required files: {missing}"], "warnings": warnings}
 
-    incar = parse_incar(calc_dir / "INCAR")
-    poscar = parse_poscar(calc_dir / "POSCAR")
-    potcar_meta = parse_potcar_metadata(calc_dir / "POTCAR")
-    kpoints = parse_kpoints(calc_dir / "KPOINTS")
+    try:
+        incar = parse_incar(calc_dir / "INCAR")
+        poscar = parse_poscar(calc_dir / "POSCAR")
+        potcar_meta = parse_potcar_metadata(calc_dir / "POTCAR")
+        kpoints = parse_kpoints(calc_dir / "KPOINTS")
+    except (OSError, ValueError, IndexError) as exc:
+        errors.append(f"Cannot read calculation inputs: {exc}")
+        return {"ok": False, "calc_dir": str(calc_dir), "errors": errors, "warnings": warnings}
 
     # Species count / POTCAR alignment
     if len(potcar_meta) != len(poscar["species"]):
@@ -210,8 +275,7 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
     else:
         for sp, pmeta in zip(poscar["species"], potcar_meta):
             titel = pmeta.get("titel") or ""
-            ds_token = titel.split()[1] if len(titel.split()) > 1 else titel
-            if ds_token.split("_")[0] != sp:
+            if potcar_element(titel) != sp:
                 errors.append(f"Species order mismatch: POSCAR {sp!r} vs POTCAR TITEL {titel!r}")
 
     # Stage rules
@@ -224,10 +288,21 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
                 errors.append("A molecular elemental reference must contain multiple atoms of one element")
             if not is_molecular_reference_cell(poscar["lattice"]):
                 errors.append("A molecular elemental reference requires a 20 Å cubic cell")
-            if not gamma_only(kpoints, calc_dir / "KPOINTS"):
+            if not gamma_only(kpoints):
                 errors.append("A molecular elemental reference requires Gamma-only sampling")
+            if poscar["species"] == ["O"] and poscar["counts"] == [2]:
+                check_oxygen_triplet(incar, errors, warnings)
     elif args.molecular_reference:
         errors.append("--molecular-reference applies only to phase_diagram_relax")
+    if args.stage == "dielectric_electronic":
+        required_tags["NEDOS"] = args.optical_nedos
+        if args.optical_nedos < 2:
+            errors.append("Optical NEDOS must specify at least two frequency points")
+        try:
+            dos = calc_dir.parent.parent / "dos"
+            required_tags["NBANDS"] = 2 * effective_dos_nbands(dos, args.dos_nbands)
+        except (ValueError, OSError, ET.ParseError) as exc:
+            errors.append(f"Cannot verify optical NBANDS: {exc}")
     for key, exp in required_tags.items():
         if key not in incar:
             errors.append(f"Missing required INCAR tag {key} (expected {exp})")
@@ -288,6 +363,11 @@ def validate_dir(args: argparse.Namespace) -> dict[str, Any]:
             if n_i * a_i <= 30.0:
                 errors.append(f"K-mesh N_{idx}*a_{idx} = {n_i}*{a_i:.3f} = {n_i*a_i:.3f} <= 30 A")
 
+    try:
+        warnings.extend(check_host_mesh(args.stage, calc_dir, kpoints, args.band_path_reference))
+    except (OSError, ValueError) as exc:
+        errors.append(f"KPOINTS validation: {exc}")
+
     if args.submit_script:
         errors.extend(check_submit_script(Path(args.submit_script)))
 
@@ -313,7 +393,13 @@ def main() -> int:
     ap.add_argument("--charge", type=int, default=None)
     ap.add_argument("--molecular-reference", action="store_true",
                     help="Validate an elemental molecule in phase_diagram_relax (default: crystalline phase)")
+    ap.add_argument("--optical-nedos", type=int, default=4000,
+                    help="Confirmed optical frequency grid for dielectric_electronic (default: 4000)")
+    ap.add_argument("--dos-nbands", type=int,
+                    help="Reference DOS band count for an input-only optical check; must agree with available outputs")
     ap.add_argument("--submit-script", default=None)
+    ap.add_argument("--band-path-reference", type=Path,
+                    help="Trusted explicit sumo/SeeK-path KPOINTS in the band POSCAR basis")
     args = ap.parse_args()
 
     res = validate_dir(args)
