@@ -69,8 +69,8 @@ def final_phase_runs(root):
     return selected, excluded
 
 
-def chemical_potential_vertices(root, data):
-    """Use only final converged phase_diagram second relaxations, including the host."""
+def chemical_potential_vertices(root, data, target_phase):
+    """Check the confirmed target entry against the hull before extracting vertices."""
     from pymatgen.core import Composition
     runs, excluded = final_phase_runs(root)
     if excluded:
@@ -78,7 +78,21 @@ def chemical_potential_vertices(root, data):
     if not runs:
         raise ValueError("No completed second relaxations under phase_diagram")
     ref = data["bulk"]["fingerprint"]
-    entries, provenance = [], []
+    phase_dir = (Path(root) / "phase_diagram").resolve()
+    candidates = {run["candidate"] for run in runs}
+    candidates.update(Path(item["candidate"]) for item in excluded)
+    is_mp_id = re.fullmatch(r"mp-[0-9]+", target_phase) is not None
+    matches = sorted(candidate for candidate in candidates
+                     if candidate.relative_to(phase_dir) == Path(target_phase)
+                     or (is_mp_id and candidate.name.partition("_")[0] == target_phase))
+    if not matches:
+        raise ValueError(f"Target phase {target_phase!r} was not found under phase_diagram")
+    if len(matches) > 1:
+        folders = ", ".join(str(folder.relative_to(phase_dir)) for folder in matches)
+        raise ValueError(f"Target phase {target_phase!r} matches multiple folders: {folders}. "
+                         "Specify the confirmed folder with --target-phase.")
+    target_folder = matches[0]
+    entries, provenance = {}, []
     for run in runs:
         path = run["path"]
         params = fingerprint(run)
@@ -91,21 +105,27 @@ def chemical_potential_vertices(root, data):
         if any(titles[x] != ref_titles[x] for x in titles.keys() & ref_titles.keys()):
             raise ValueError(f"Phase POTCAR version mismatch: {path}")
         comp = run["structure"].composition
-        entries.append(ComputedEntry(comp, run["energy"], entry_id=str(path)))
-        provenance.append({"source": str(path), "candidate": str(run["candidate"]),
+        candidate = run["candidate"]
+        entries[candidate] = ComputedEntry(comp, run["energy"], entry_id=str(path))
+        provenance.append({"source": str(path), "candidate": str(candidate),
+                           "is_target_phase": candidate == target_folder,
                            "formula": comp.reduced_formula, "energy_sigma0_eV": run["energy"],
                            "max_force_eV_A": run["max_force_eV_A"]})
-    target = Composition(data["compound"])
-    host = [e for e in entries if e.composition.reduced_composition == target.reduced_composition]
-    if not host:
-        raise ValueError("Host completed second-relaxation energy is missing under phase_diagram")
+    if target_folder not in entries:
+        raise ValueError(f"The confirmed target {target_folder} has no valid completed second relaxation")
+    target = entries[target_folder]
+    if target.composition.reduced_composition != Composition(data["compound"]).reduced_composition:
+        raise ValueError(f"Target phase {target_folder} has composition {target.composition.reduced_formula}; "
+                         f"expected {data['compound']}")
     # Use all required elements, including dopants; missing elemental endpoints
     # cause pymatgen to raise rather than silently substituting zero.
-    pd = PhaseDiagram(entries)
-    best = min(host, key=lambda e: e.energy_per_atom)
-    if pd.get_e_above_hull(best) > 1e-6:
-        raise ValueError("Target is above the calculated hull; no equilibrium stability region")
-    vertices = pd.get_all_chempots(target)
+    pd = PhaseDiagram(list(entries.values()))
+    energy_above_hull = pd.get_e_above_hull(target)
+    if energy_above_hull > 1e-6:
+        raise ValueError(f"The confirmed target {target_folder} lies {energy_above_hull:.8g} eV/atom "
+                         "above the convex hull. Ask the researcher how to proceed before "
+                         "vertex-dependent analysis.")
+    vertices = pd.get_all_chempots(target.composition)
     if not vertices:
         raise ValueError("No chemical-potential vertices found")
     result = {name: {str(e): float(mu) for e, mu in values.items()}
@@ -237,6 +257,9 @@ def main(argv=None):
     parser.add_argument("root", type=Path, help="Compound folder")
     parser.add_argument("--results", type=Path, help="Postprocessing JSON override")
     parser.add_argument("--dos", type=Path, help="DOS calculation folder override")
+    parser.add_argument("--target-phase", required=True, metavar="ID_OR_FOLDER",
+                        help="Confirmed target Materials Project ID (e.g., mp-8279) or candidate "
+                             "folder relative to phase_diagram")
     parser.add_argument("--condition", help="Calculated chemical-potential vertex name")
     parser.add_argument("--list-conditions", action="store_true")
     parser.add_argument("--synthesis-temperature", type=float, nargs="+", help="Synthesis temperatures in K")
@@ -261,7 +284,7 @@ def main(argv=None):
     for d in data["defects"]:
         if len(d["charge_states"]) != len(d["formation_energies_at_vbm_eV"]):
             raise ValueError(f"Charge/energy list mismatch: {d['defect_name']}")
-    vertices, phase_sources = chemical_potential_vertices(root, data)
+    vertices, phase_sources = chemical_potential_vertices(root, data, args.target_phase)
     if args.list_conditions:
         print(json.dumps({"absolute_chemical_potentials_eV_per_atom": vertices}, indent=2))
         return 0
