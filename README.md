@@ -1,7 +1,7 @@
 # DefectSkills
 
 <p align="center">
-  <img src="figures/defectskills_logo.png" alt="DefectSkills logo" width="420">
+  <img src="figures/defectskills_logo_interior_vacancy.png" alt="DefectSkills logo" width="420">
 </p>
 
 <div align="justify">
