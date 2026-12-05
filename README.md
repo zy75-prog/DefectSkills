@@ -6,7 +6,7 @@
 
 <div align="justify">
 
-DefectSkills provides structured prompts for AI agents performing first-principles point-defect calculations in semiconductors and insulators using VASP. The prompts guide setup, execution, postprocessing, validation, recovery, and backup, with researcher decisions at key stages.
+DefectSkills provides structured prompts for AI agents autonomously performing first-principles point-defect calculations in semiconductors and insulators using VASP. The prompts guide setup, execution, postprocessing, validation, recovery, and backup, with researcher decisions at key stages.
 
 ![Overview of the DefectSkills workflow](figures/workflow_overview.png)
 
@@ -19,17 +19,16 @@ Paper: https://arxiv.org/abs/2611.05654
 ## Repository contents
 
 - [Markdown skills](skills/README.md) organize the workflow by stage and include a workflow graph.
-- [DefectSkills.pdf](DefectSkills.pdf) contains the complete prompts.
-- [DefectSkills.tex](DefectSkills.tex) is the LaTeX source.
-- [figures/](figures/) contains the workflow and researcher decision diagrams.
+- Complete prompts ([PDF](DefectSkills.pdf), [LaTeX source](DefectSkills.tex)).
 - [optional_files/](optional_files/) contains reference scripts and input templates.
 - [scientific-validation/](scientific-validation/) contains the optional scientific validation guide.
+- [figures/](figures/) contains the workflow and researcher decision diagrams.
 
 ## How to use
 
 1. Open a new agent session, such as a Codex chat.
    - **Markdown skills.** Make this repository available to the agent and give it the [skills page](skills/README.md) as its starting point.
-   - **PDF.** Attach [DefectSkills.pdf](DefectSkills.pdf).
+   - Or **PDF.** Attach [DefectSkills.pdf](DefectSkills.pdf).
 2. Connect the agent to the authorized compute cluster and provide the absolute parent directory for the calculations.
 3. Send a request like this, replacing the bracketed text.
 
